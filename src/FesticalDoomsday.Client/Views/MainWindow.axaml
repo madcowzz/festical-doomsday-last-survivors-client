@@ -187,11 +187,22 @@
             <Grid Grid.Row="0" Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Classes="sectionTitle" Text="{loc:Loc Key=AccountsTitle}" VerticalAlignment="Center" />
-                <TextBlock x:Name="AccountsSummary" Grid.Column="1" Classes="caption" Margin="12,1,0,0"
-                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                    <TextBlock Classes="sectionTitle" Text="{loc:Loc Key=AccountsTitle}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="AccountsSummary" Classes="caption" TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
+                    <TextBlock Text="|" Classes="caption" VerticalAlignment="Center" Opacity="0.55" />
+                    <TextBlock Classes="sectionTitle" Text="{loc:Loc Key=SelectionTitle}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SelectionSummary" Classes="caption" TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </StackPanel>
             </Grid>
 
             <Grid Grid.Row="1" ColumnDefinitions="210,*">

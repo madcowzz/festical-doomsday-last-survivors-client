@@ -1701,9 +1701,6 @@ public partial class MainWindow : Window
     {
         var busy = _bulkConnectRunning || _guildActionRunning || _disconnectAllRunning
                    || _accounts.Any(account => account.IsConnecting);
-        var actionAccounts = GetSelectedOrAllAccounts();
-        var connectedAccounts = actionAccounts.Where(account => account.IsConnected).ToArray();
-        var connectingCount = actionAccounts.Count(account => account.IsConnecting);
 
         var selectedAccounts = GetSelectedAccounts();
         SelectionMenuItem.IsEnabled = selectedAccounts.Count > 0;
@@ -1715,19 +1712,32 @@ public partial class MainWindow : Window
         // another: it waits until no other account operation is running.
 
         var total = _accounts.Count;
-        var selectedCount = _accounts.Count(account => account.IsSelected);
+        var selectedCount = selectedAccounts.Count;
 
         if (total == 0)
         {
             AccountsSummary.Text = string.Empty;
+            SelectionSummary.Text = string.Empty;
         }
         else
         {
-            var summary = Localizer.Instance.Format("AccountsSummary", total, connectedAccounts.Length,
-                connectingCount, total - connectedAccounts.Length - connectingCount);
-            AccountsSummary.Text = selectedCount > 0
-                ? summary + Localizer.Instance.Format("TextSelectedCount", selectedCount)
-                : summary + Localizer.Instance.Format("TextSelectedNone");
+            var connectedTotal = _accounts.Count(account => account.IsConnected);
+            var connectingTotal = _accounts.Count(account => account.IsConnecting);
+            var offlineTotal = total - connectedTotal - connectingTotal;
+            AccountsSummary.Text = Localizer.Instance.Format("AccountsSummary", total, connectedTotal,
+                connectingTotal, offlineTotal);
+
+            var selectionSummary = string.Empty;
+            if (selectedCount > 0)
+            {
+                var connectedSelected = selectedAccounts.Count(account => account.IsConnected);
+                var connectingSelected = selectedAccounts.Count(account => account.IsConnecting);
+                var offlineSelected = selectedCount - connectedSelected - connectingSelected;
+                selectionSummary = Localizer.Instance.Format("SelectionSummary", connectedSelected,
+                    connectingSelected, offlineSelected);
+            }
+
+            SelectionSummary.Text = selectionSummary;
         }
     }
 
