@@ -481,7 +481,9 @@
                                                     Classes.ready="{Binding FarmReady}"
                                                     Classes.missing="{Binding FarmNotReady}"
                                                     Classes.running="{Binding FarmRunning}"
+                                                    Classes.offline="{Binding FarmOffline}"
                                                     Tag="{Binding}" Cursor="Hand"
+                                                    IsEnabled="{Binding IsConnected}"
                                                     PointerPressed="AutoFarmChip_Pressed"
                                                     ToolTip.Tip="{Binding FarmChipTip}"
                                                     AutomationProperties.Name="{loc:Loc Key=AutoFarmTitle}">

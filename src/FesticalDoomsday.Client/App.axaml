@@ -711,6 +711,15 @@
         <Style Selector="Border.farmChip.running TextBlock">
             <Setter Property="Foreground" Value="{StaticResource AccentTextBrush}" />
         </Style>
+        <Style Selector="Border.farmChip.offline">
+            <Setter Property="Background" Value="#0C1713" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="Opacity" Value="0.55" />
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+        <Style Selector="Border.farmChip.offline TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource MutedStrongBrush}" />
+        </Style>
 
         <!-- ===== the four bag resources of the card ===== -->
         <Style Selector="Border.resCell">

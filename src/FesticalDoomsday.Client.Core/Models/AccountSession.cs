@@ -173,8 +173,16 @@ public sealed class AccountSession : INotifyPropertyChanged
         get => _isConnected;
         set
         {
-            if (Set(ref _isConnected, value) && !value)
+            if (Set(ref _isConnected, value))
             {
+                Raise(nameof(FarmReady));
+                Raise(nameof(FarmNotReady));
+                Raise(nameof(FarmOffline));
+                Raise(nameof(FarmChipText));
+                Raise(nameof(FarmChipTip));
+                if (value)
+                    return;
+
                 FarmRunning = false;
                 CityGrowthEnabled = false;
                 GrowUpEnabled = false;
@@ -429,6 +437,7 @@ public sealed class AccountSession : INotifyPropertyChanged
 
     /// <summary>True while no saved army list is ready (the card chip stands red).</summary>
     public bool FarmNotReady => !FarmReady;
+    public bool FarmOffline => !IsConnected;
 
     /// <summary>The card chip text: running, ready (green) or not ready (red).</summary>
     public string FarmChipText => FarmRunning

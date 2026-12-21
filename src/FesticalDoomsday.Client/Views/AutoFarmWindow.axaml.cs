@@ -31,7 +31,7 @@ namespace FesticalDoomsday.Client.Views;
 /// plan rejects a combined stack total above account ownership. Untouched
 /// slots stay empty: the farm simply ignores them.
 /// </summary>
-public partial class AutoFarmWindow : Window
+public partial class AutoFarmSettingsWindow : Window
 {
     /// <summary>The vehicle square of a card: 0 is the troop, 1/2 the heroes.</summary>
     private const int VehicleSlot = 3;
@@ -58,11 +58,11 @@ public partial class AutoFarmWindow : Window
     private bool _planSaved;
     private readonly AutoFarmSettings _initialPlan = new();
 
-    public AutoFarmWindow() : this(null)
+    public AutoFarmSettingsWindow() : this(null)
     {
     }
 
-    public AutoFarmWindow(AccountSession? account)
+    public AutoFarmSettingsWindow(AccountSession? account)
     {
         _account = account;
         InitializeComponent();
@@ -99,7 +99,6 @@ public partial class AutoFarmWindow : Window
 
         _building = true;
         BuildSlots();
-        LoadPlan();
         RefreshSlotStates();
         BuildRosterList();
         _building = false;
@@ -150,6 +149,12 @@ public partial class AutoFarmWindow : Window
 
     /// <summary>Raised when a card asks for the march of its slot to come home.</summary>
     public event Action<int>? FarmRecallRequested;
+
+    /// <summary>Raised when all existing server marches should be recalled.</summary>
+    public event Action? FarmRecallAllRequested;
+
+    /// <summary>Raised when the persistent running switch changes.</summary>
+    public event Action<bool>? FarmRunningChanged;
 
     /// <summary>Raised when a recalled slot is re-armed.</summary>
     public event Action<int>? FarmResumeRequested;
@@ -731,8 +736,8 @@ public partial class AutoFarmWindow : Window
         {
             if (_account?.HasFarmRoster != true)
             {
-                // No roster yet: the saved count remains reachable until the
-                // real owned-stack count arrives.
+                // No roster yet: do not clamp or write the stored count.
+                // The real owned-stack count can arrive after the window opens.
                 maximum = (ulong)uint.MaxValue;
             }
             else
@@ -741,7 +746,7 @@ public partial class AutoFarmWindow : Window
             }
 
             ui.Slider!.Maximum = maximum;
-            ui.Slider.IsEnabled = maximum > 0 || _account?.HasFarmRoster != true;
+            ui.Slider.IsEnabled = _account?.HasFarmRoster == true ? maximum > 0 : slot.TroopCount > 0;
             _building = true;
             try
             {
@@ -1231,7 +1236,7 @@ public partial class AutoFarmWindow : Window
         var state = index < _account?.FarmSlotStates.Count ? _account.FarmSlotStates[index] : null;
         if (state is null)
             return;
-        if (state.State == "paused")
+        if (state.State is "paused" or "returned")
             FarmResumeRequested?.Invoke(index);
         else
             FarmRecallRequested?.Invoke(index);
@@ -1264,6 +1269,8 @@ public partial class AutoFarmWindow : Window
         "returning" => (Localizer.Instance["AutoFarmStateReturning"], "WarnBrush"),
         "blocked" => (Localizer.Instance["AutoFarmStateBlocked"], "DangerBrush"),
         "cooldown" => (Localizer.Instance["AutoFarmStateCooldown"], "WarnBrush"),
+        "recalling" => (Localizer.Instance["AutoFarmStateRecalling"], "WarnBrush"),
+        "returned" => (Localizer.Instance["AutoFarmStateReturned"], "AccentBrush"),
         "paused" => (Localizer.Instance["AutoFarmStatePaused"], "WarnBrush"),
         "empty" => (Localizer.Instance["AutoFarmStateEmpty"], "SurfaceBrush"),
         _ => (Localizer.Instance["AutoFarmStateOff"], "SurfaceBrush")
@@ -1281,6 +1288,9 @@ public partial class AutoFarmWindow : Window
     private void RefreshStateLine(int index)
     {
         var ui = _slots[index];
+        ui.StateChip!.IsVisible = false;
+        ui.StatusLine!.IsVisible = false;
+        ui.RecallButton!.IsVisible = false;
         if (_account is null)
         {
             ui.StateChip!.IsVisible = false;
@@ -1290,7 +1300,7 @@ public partial class AutoFarmWindow : Window
         }
 
         var state = index < _account.FarmSlotStates.Count ? _account.FarmSlotStates[index] : null;
-        if (CalmMode && SlotParticipates(Plan.Slots[index]))
+        if (CalmMode && state?.State is not ("paused" or "recalling" or "returned") && SlotParticipates(Plan.Slots[index]))
         {
             // The calm panel: a running farm always says "Gathering" and never
             // churns — the machinery (marching/returning/blocked, rejections,
@@ -1334,10 +1344,13 @@ public partial class AutoFarmWindow : Window
 
         // The recall button reads the real state either way: it is a control,
         // not a status line.
-        ui.RecallButton!.IsVisible = state is { State: "marching" or "gathering" or "paused" };
-        ui.RecallButton.Content = state is { State: "paused" }
-            ? Localizer.Instance["AutoFarmResume"]
-            : Localizer.Instance["AutoFarmRecall"];
+        ui.RecallButton!.IsVisible = state is { State: "marching" or "gathering" or "recalling" or "returned" or "paused" };
+        ui.RecallButton.IsEnabled = state is not { State: "recalling" };
+        ui.RecallButton.Content = state is { State: "recalling" }
+            ? Localizer.Instance["AutoFarmRecalling"]
+            : state is { State: "returned" or "paused" }
+                ? Localizer.Instance["AutoFarmResume"]
+                : Localizer.Instance["AutoFarmRecall"];
     }
 
     // ---- the plan card, texts ----------------------------------------------
@@ -1378,26 +1391,6 @@ public partial class AutoFarmWindow : Window
             to.TroopCount = from.TroopCount;
             to.TargetPercent = from.TargetPercent;
         }
-    }
-
-    private void LoadPlan()
-    {
-        var plan = Plan;
-        // Normalize a stored percent into an absolute count once, so the
-        // panel and the dispatched plan always agree on the troop count.
-        foreach (var slot in plan.Slots)
-        {
-            var percent = (ulong)Math.Clamp(slot.TargetPercent, 10, 100);
-            if (percent < 100 && slot.TroopCount > 0)
-            {
-                slot.TroopCount = slot.TroopCount / 100 * percent +
-                                  (slot.TroopCount % 100 * percent + 99) / 100;
-            }
-
-            slot.TargetPercent = 100;
-        }
-
-        UpdatePlanCaption();
     }
 
     private void RefreshTexts()
@@ -1448,6 +1441,22 @@ public partial class AutoFarmWindow : Window
     {
         SaveButton!.Content = Localizer.Instance["AutoFarmSave"];
         SaveButton.Classes.Set("active", false);
+        RecallAllButton!.Content = Localizer.Instance["AutoFarmRecallAll"];
+        FarmRunningLabel!.Text = Localizer.Instance[Plan.Enabled
+            ? "AutoFarmRunningSwitchOn"
+            : "AutoFarmRunningSwitchOff"];
+        if (FarmRunningSwitch is not null)
+        {
+            _building = true;
+            try
+            {
+                FarmRunningSwitch.IsChecked = Plan.Enabled;
+            }
+            finally
+            {
+                _building = false;
+            }
+        }
     }
 
     // ---- the two corner switches -------------------------------------------
@@ -1504,6 +1513,42 @@ public partial class AutoFarmWindow : Window
     /// farm by itself — the toolbar Start AutoFarm toggle does that, with
     /// exactly this saved list, whenever the user flips it.
     /// </summary>
+    private void RecallAll_Click(object? sender, RoutedEventArgs e)
+    {
+        Plan.Enabled = false;
+        if (FarmRunningSwitch is not null)
+        {
+            _building = true;
+            try
+            {
+                FarmRunningSwitch.IsChecked = false;
+            }
+            finally
+            {
+                _building = false;
+            }
+        }
+        FarmRunningLabel!.Text = Localizer.Instance["AutoFarmRunningSwitchOff"];
+        RefreshAllSlots();
+        FarmRecallAllRequested?.Invoke();
+        SetStatus(Localizer.Instance["AutoFarmRecallAllStarted"], "info");
+    }
+
+    private void OnFarmRunningChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_building)
+            return;
+
+        var enabled = FarmRunningSwitch!.IsChecked == true;
+        Plan.Enabled = enabled;
+        FarmRunningLabel!.Text = Localizer.Instance[enabled
+            ? "AutoFarmRunningSwitchOn"
+            : "AutoFarmRunningSwitchOff"];
+        RefreshAllSlots();
+        FarmRunningChanged?.Invoke(enabled);
+        ScheduleSave();
+    }
+
     private void Save_Click(object? sender, RoutedEventArgs e)
     {
         if (!FarmCatalog.IsLoaded)

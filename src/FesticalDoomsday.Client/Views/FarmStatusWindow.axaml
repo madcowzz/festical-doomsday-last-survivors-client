@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FesticalDoomsday.Client.Views.FarmStatusWindow"
+        Title="Farm Status"
+        Width="720" Height="620"
+        MinWidth="620" MinHeight="480"
+        WindowDecorations="None"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent"
+        Foreground="{StaticResource InkBrush}"
+        FontFamily="Inter"
+        WindowStartupLocation="CenterOwner">
+  <Border CornerRadius="16" ClipToBounds="True" Background="{StaticResource WindowBackgroundBrush}">
+    <Grid Margin="20" RowDefinitions="Auto,12,*,12,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <StackPanel>
+          <TextBlock Text="Farm Status" FontSize="20" FontWeight="Bold" />
+          <TextBlock x:Name="AccountName" Classes="caption" FontSize="12" />
+        </StackPanel>
+        <Button x:Name="SettingsButton" Grid.Column="1" Classes="secondary" Width="96" Height="32" Margin="0,0,8,0" Content="Settings" Click="Settings_Click" />
+        <Button Grid.Column="2" Classes="ghost" Content="✕" Width="32" Height="32" Padding="0" Click="Close_Click" />
+      </Grid>
+
+      <ScrollViewer Grid.Row="2">
+        <StackPanel x:Name="MarchList" Spacing="8" />
+      </ScrollViewer>
+
+      <Grid Grid.Row="4" ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="MarchCount" VerticalAlignment="Center" Classes="caption" />
+        <Button x:Name="RecallAllButton" Grid.Column="1" Classes="primary" Width="180" Height="36" Content="Recall All Marches" Click="RecallAll_Click" />
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

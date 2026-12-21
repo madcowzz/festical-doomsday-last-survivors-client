@@ -55,7 +55,8 @@ public partial class MainWindow : Window
     private GrowUpWindow? _growUpWindow;
     private readonly HashSet<string> _growUpResourcePromptIds = new(StringComparer.Ordinal);
     private RefineryWindow? _refineryWindow;
-    private AutoFarmWindow? _autoFarmWindow;
+    private FarmStatusWindow? _farmStatusWindow;
+    private AutoFarmSettingsWindow? _autoFarmSettingsWindow;
     private BagWindow? _bagWindow;
     private InventoryWindow? _inventoryWindow;
     private AutoCollectRewardsWindow? _autoCollectRewardsWindow;
@@ -763,10 +764,46 @@ public partial class MainWindow : Window
     /// </summary>
     private void AutoFarm_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Control { Tag: AccountSession account })
+        if (sender is not Control { Tag: AccountSession account } || !account.IsConnected)
             return;
 
-        if (_autoFarmWindow is { } open)
+        if (_farmStatusWindow is { } open)
+        {
+            if (ReferenceEquals(open.Account, account))
+            {
+                open.Activate();
+                TrySendToBackend(account, new { action = "farm_state", account = account.CapturePath });
+                return;
+            }
+            open.Close();
+        }
+
+        var window = new FarmStatusWindow(account);
+        window.SettingsRequested += () => OpenAutoFarmSettings(account);
+        window.MarchRecallRequested += marchIndex => TrySendToBackend(account, new
+        {
+            action = "farm_recall_march",
+            account = account.CapturePath,
+            sub_type = marchIndex
+        });
+        window.RecallAllRequested += () => TrySendToBackend(account, new
+        {
+            action = "farm_recall_all",
+            account = account.CapturePath
+        });
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_farmStatusWindow, window))
+                _farmStatusWindow = null;
+        };
+        _farmStatusWindow = window;
+        window.Show(this);
+        TrySendToBackend(account, new { action = "farm_state", account = account.CapturePath });
+    }
+
+    private void OpenAutoFarmSettings(AccountSession account)
+    {
+        if (_autoFarmSettingsWindow is { } open)
         {
             if (ReferenceEquals(open.Account, account))
             {
@@ -777,7 +814,7 @@ public partial class MainWindow : Window
             open.Close();
         }
 
-        var window = new AutoFarmWindow(account)
+        var window = new AutoFarmSettingsWindow(account)
         {
             Title = Localizer.Instance.Format("AutoFarmSubtitle", account.PlayerNameText)
         };
@@ -793,6 +830,27 @@ public partial class MainWindow : Window
             account = account.CapturePath,
             sub_type = slotIndex
         });
+        window.FarmRecallAllRequested += () =>
+        {
+            account.AutoFarm.Enabled = false;
+            account.ClearFarmSlotStatuses();
+            account.RefreshFarmChip();
+            TrySendToBackend(account, new
+            {
+                action = "farm_recall_all",
+                account = account.CapturePath
+            });
+        };
+        window.FarmRunningChanged += enabled =>
+        {
+            account.AutoFarm.Enabled = enabled;
+            _planStore.Save(AutoFarmPlanStore.KeyFor(account.CapturePath), account.AutoFarm);
+            account.RefreshFarmChip();
+            if (!enabled)
+                account.ClearFarmSlotStatuses();
+            if (account.IsConnected)
+                SendAutoFarmPlan(account);
+        };
         window.FarmResumeRequested += slotIndex => TrySendToBackend(account, new
         {
             action = "farm_resume",
@@ -801,10 +859,10 @@ public partial class MainWindow : Window
         });
         window.Closed += (_, _) =>
         {
-            if (ReferenceEquals(_autoFarmWindow, window))
-                _autoFarmWindow = null;
+            if (ReferenceEquals(_autoFarmSettingsWindow, window))
+                _autoFarmSettingsWindow = null;
         };
-        _autoFarmWindow = window;
+        _autoFarmSettingsWindow = window;
         window.Show(this);
     }
 
@@ -827,8 +885,6 @@ public partial class MainWindow : Window
             _planStore.Save(AutoFarmPlanStore.KeyFor(account.CapturePath), account.AutoFarm);
             account.FarmPlanSaved = account.FarmHasCompleteSlot;
             account.RefreshFarmChip();
-            if (_autoFarmEnabled && account.FarmReady && account.IsConnected)
-                account.AutoFarm.Enabled = true;
         }
         catch (Exception exception)
         {
@@ -1064,7 +1120,7 @@ public partial class MainWindow : Window
     {
         if (_transportWindow is { } transport && ReferenceEquals(transport.Account, account))
             transport.Close();
-        if (_autoFarmWindow is { } farm && ReferenceEquals(farm.Account, account))
+        if (_autoFarmSettingsWindow is { } farm && ReferenceEquals(farm.Account, account))
             farm.Close();
         if (_bagWindow is { } bag && ReferenceEquals(bag.Account, account))
             bag.Close();
@@ -2893,7 +2949,7 @@ public partial class MainWindow : Window
                         };
                         AddLog(prefix + farmMessage, statusLevel);
                         if ((!calmMode || farmStatus is "started" or "stopped") &&
-                            _autoFarmWindow is { } farmWindow &&
+                            _autoFarmSettingsWindow is { } farmWindow &&
                             ReferenceEquals(farmWindow.Account, account))
                             farmWindow.ShowFarmStatus(farmMessage, statusLevel);
                     }
@@ -2938,9 +2994,12 @@ public partial class MainWindow : Window
                                       farmStateEnabled.ValueKind == JsonValueKind.True;
                     account.ApplyFarmState(farmEnabled, states);
                     account.FarmRunning = farmEnabled;
-                    if (_autoFarmWindow is { } stateWindow &&
+                    if (_autoFarmSettingsWindow is { } stateWindow &&
                         ReferenceEquals(stateWindow.Account, account))
                         stateWindow.RefreshSlotStates();
+                    if (_farmStatusWindow is { } statusWindow &&
+                        ReferenceEquals(statusWindow.Account, account))
+                        statusWindow.ApplyFarmState(message);
                     break;
                 }
                 case "alliance_help_state":
