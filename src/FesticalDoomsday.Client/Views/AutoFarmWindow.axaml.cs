@@ -1616,6 +1616,8 @@ public partial class AutoFarmSettingsWindow : Window
         else
             SetStatus(Localizer.Instance["AutoFarmSavedTemplate"], "success");
         RefreshSaveButton();
+        if (_planSaved)
+            Close();
     }
 
     private static string Duration(double seconds)

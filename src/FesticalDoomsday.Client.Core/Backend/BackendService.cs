@@ -7566,12 +7566,9 @@ public sealed class BackendService : IDisposable
             _farmWake.Set();
             if (!plan.Enabled)
             {
-                // Stopping a running farm brings every out march home: the
-                // recall is issued for all active slots at once and never
-                // waited on — the troops walk home on the server's time
-                // while the account stays stopped.
-                if (planWasRunning)
-                    RecallAllFarmMarchesOnStop();
+                // Pause/disable stops only new farm dispatches. Existing server
+                // marches remain untouched; Recall All is an explicit action.
+                EmitAutoFarmState();
                 EmitAutoFarmStatus("stopped");
                 return;
             }
