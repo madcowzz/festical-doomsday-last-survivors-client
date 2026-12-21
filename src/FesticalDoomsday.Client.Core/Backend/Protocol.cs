@@ -853,18 +853,29 @@ public static class Protocol
     public const ushort Pong = 0x2717;
     public const ushort CreateMarchRequest = 0x278E;
     public const ushort CreateMarchReply = 0x278F;
+    public const ushort MapDataRequest = 0x278C;
+    public const ushort MapDataReply = 0x278D;
+    public const ushort UpdatePlayerMapDataRequest = 0x350A;
     /// <summary>Carport (Custom Hub) pushes: owned special vehicles, workshop equips and the building state.</summary>
     public const ushort CarportEquipInfoNotice = 0x3253;
     public const ushort CarportVehicleBaseNotice = 0x3254;
     public const ushort CarportVehicleAccessoriesNotice = 0x3255;
     public const ushort CarportBaseNotice = 0x3256;
     public const ushort Move = 0x2790;
+    public const ushort MoveAck = 0x2791;
+    public const ushort UpdateMarchNotice = 0x2793;
     /// <summary><c>MsgGS2CLMarchRemoveNotice</c>: the server frees a march slot (field 1 = MarchIndex). Authoritative "this army is home" signal.</summary>
     public const ushort MarchRemoveNotice = 0x2794;
+    public const ushort MarchMoveBackRequest = 0x2795;
+    public const ushort MarchMoveBackReply = 0x2796;
+    public const ushort MarchCommandUpdateNotice = 0x2940;
+    public const ushort MarchOutStationedNotice = 0x2BD6;
+    public const ushort MarchStationedInNotice = 0x2BDF;
     /// <summary><c>MsgGS2CLStartMarchTimeDataNotice</c>: per-march start/end times (field 2 = MarchEntityId, 4 = EndTime).</summary>
     public const ushort StartMarchTimeDataNotice = 0x380B;
     public const ushort EntityStopMoveNotice = 0x2957;
-    public const ushort MoveAck = 0x2791;
+    public const ushort GetMarchTargetDataRequest = 0x2966;
+    public const ushort GetMarchTargetDataReply = 0x2967;
     public const ushort Login = 0x279F;
     public const ushort LoginAck = 0x27A0;
     public const ushort GuildAssistListRequest = 0x28DD;
@@ -997,7 +1008,6 @@ public static class Protocol
     public const ushort GetEntityBaseData = 0x295D;
 
     /// <summary>Asks for everything a march to an entity needs (collect data, owner).</summary>
-    public const ushort GetMarchTargetData = 0x2966;
 
     /// <summary>The account's own city, which carries its Trading Post level.</summary>
     public const ushort CityInfoRequest = 0x272B;
@@ -1342,6 +1352,17 @@ public static class Protocol
     {
         var field = Get(fields, number);
         return field is { IsBytes: true } ? field.Data : null;
+    }
+
+    public static IReadOnlyList<byte[]> GetAllBytes(List<PbField> fields, int number)
+    {
+        var result = new List<byte[]>();
+        foreach (var field in fields)
+        {
+            if (field.Number == number && field.IsBytes)
+                result.Add(field.Data);
+        }
+        return result;
     }
 
     /// <summary>Human-readable protobuf dump; nested messages are detected heuristically.</summary>
@@ -3282,6 +3303,7 @@ public static class Protocol
         Add(0x2AE9);
         if (playerId is > 0)
         {
+            Add(0x27C9, FVarint(LayoutField("MsgS2GSGetPlayerMarchRequest", "PlayerId", 1), playerId.Value));
             Add(0x280B, FVarint(LayoutField("MsgCL2GSKillRequest", "PlayerId", 1), playerId.Value));
             Add(0x280F, FVarint(LayoutField("MsgCL2GSBattleStatisticsRequest", "PlayerId", 1), playerId.Value));
         }
@@ -3438,6 +3460,18 @@ public static class Protocol
             FVarint(LayoutField("MsgCL2GSMarchCommandRequest", "MarchIndex", 1), marchType),
             FMsg(LayoutField("MsgCL2GSMarchCommandRequest", "Command", 2),
                 FVarint(LayoutField("MarchCommand", "TargetType", 3), 3),
+                FVarint(LayoutField("MarchCommand", "IsQuarter", 5), 1)),
+            FVarint(LayoutField("MsgCL2GSMarchCommandRequest", "RegionId", 3), armyId)));
+
+    /// <summary>
+    /// Probe a march slot with KMarchCommandTargetNone. This carries no
+    /// position or target entity and must not move the army.
+    /// </summary>
+    public static byte[] ProbeMarchIndex(ulong armyId, ulong marchIndex) =>
+        Pack(Move, Concat(
+            FVarint(LayoutField("MsgCL2GSMarchCommandRequest", "MarchIndex", 1), marchIndex),
+            FMsg(LayoutField("MsgCL2GSMarchCommandRequest", "Command", 2),
+                FVarint(LayoutField("MarchCommand", "TargetType", 3), 0),
                 FVarint(LayoutField("MarchCommand", "IsQuarter", 5), 1)),
             FVarint(LayoutField("MsgCL2GSMarchCommandRequest", "RegionId", 3), armyId)));
 
@@ -4687,6 +4721,266 @@ public static class Protocol
         return new ViewMapReply { ErrorCode = (int)errorCode };
     }
 
+    public sealed class MapMarchArmyTroop
+    {
+        public uint TroopId { get; init; }
+        public ulong Count { get; init; }
+    }
+
+    public sealed class MapMarchData
+    {
+        public ulong MarchIndex { get; init; }
+        public ulong MarchEntityId { get; init; }
+        public long X { get; init; }
+        public long Y { get; init; }
+        public uint Status { get; init; }
+        public uint TargetType { get; init; }
+        public ulong TargetId { get; init; }
+        public uint Hero1 { get; init; }
+        public uint Hero2 { get; init; }
+        public uint Hero1Level { get; init; }
+        public uint Hero2Level { get; init; }
+        public uint Hero1IsAwaken { get; init; }
+        public uint Hero2IsAwaken { get; init; }
+        public uint Hero1SkinId { get; init; }
+        public uint Hero2SkinId { get; init; }
+        public ulong Hero1InitBattlePower { get; init; }
+        public ulong Hero2InitBattlePower { get; init; }
+        public uint Radius { get; init; }
+        public bool IsHero1BreakAll { get; init; }
+        public bool IsHero2BreakAll { get; init; }
+        public ulong Pet1SerialId { get; init; }
+        public ulong Pet2SerialId { get; init; }
+        public IReadOnlyList<MapMarchArmyTroop> InitTroops { get; init; } = Array.Empty<MapMarchArmyTroop>();
+        public IReadOnlyList<MapMarchArmyTroop> CurrentTroops { get; init; } = Array.Empty<MapMarchArmyTroop>();
+        public IReadOnlyList<MapMarchArmyTroop> SlightWoodTroops { get; init; } = Array.Empty<MapMarchArmyTroop>();
+    }
+
+    public sealed class MapCarriageData
+    {
+        public ulong MarchIndex { get; init; }
+        public ulong EntityId { get; init; }
+        public long X { get; init; }
+        public long Y { get; init; }
+        public uint Tax { get; init; }
+        public ulong ResourceValue { get; init; }
+        public uint TargetType { get; init; }
+        public ulong TargetId { get; init; }
+    }
+
+    public sealed class MapDataSnapshot
+    {
+        public ulong RegionId { get; init; }
+        public int ErrorCode { get; init; }
+        public IReadOnlyList<MapMarchData> Marches { get; init; } = Array.Empty<MapMarchData>();
+        public IReadOnlyList<MapCarriageData> Carriages { get; init; } = Array.Empty<MapCarriageData>();
+    }
+
+    public static byte[] BuildUpdatePlayerMapDataRequest(ulong regionId) =>
+        FVarint(LayoutField("MsgMS2GSUpdatePlayerMapDataRequest", "RegionId", 1), regionId);
+
+    private static void ParseArmyTroops(List<PbField> army, int fieldNumber,
+        List<MapMarchArmyTroop> output)
+    {
+        foreach (var troopField in army)
+        {
+            if (troopField.Number != fieldNumber || !troopField.IsBytes)
+                continue;
+            try
+            {
+                var troop = Parse(troopField.Data);
+                output.Add(new MapMarchArmyTroop
+                {
+                    TroopId = CheckedUInt32(GetVarint(troop,
+                        LayoutField("TroopData", "TroopId", 1))),
+                    Count = GetVarint(troop,
+                        LayoutField("TroopData", "TroopUints", 2))
+                });
+            }
+            catch (ProtocolError)
+            {
+            }
+        }
+    }
+
+    public static MapDataSnapshot ParseMapDataReply(byte[] body)
+    {
+        var fields = Parse(body);
+        var marches = new List<MapMarchData>();
+        var carriages = new List<MapCarriageData>();
+        foreach (var marchBytes in GetAllBytes(fields,
+                     LayoutField("MsgGS2CLMapDataReply", "Marches", 2)))
+        {
+            var marchFields = Parse(marchBytes);
+            var marchIndex = GetVarint(marchFields,
+                LayoutField("MarchData", "MarchIndex", 1));
+            var entityId = GetVarint(marchFields,
+                LayoutField("MarchData", "EntityId", 3));
+
+            var x = 0L;
+            var y = 0L;
+            if (GetBytes(marchFields, LayoutField("MarchData", "Position", 4)) is { } positionBytes)
+            {
+                var position = Parse(positionBytes);
+                x = unchecked((long)GetVarint(position, LayoutField("vector2d", "X", 1)));
+                y = unchecked((long)GetVarint(position, LayoutField("vector2d", "Y", 2)));
+            }
+
+            var status = CheckedUInt32(GetVarint(marchFields,
+                LayoutField("MarchData", "Status", 5)));
+
+            var targetType = 0U;
+            var targetId = 0UL;
+            if (GetBytes(marchFields, LayoutField("MarchData", "Command", 10)) is { } commandBytes)
+            {
+                var command = Parse(commandBytes);
+                targetType = CheckedUInt32(GetVarint(command, LayoutField("MarchCommand", "TargetType", 3)));
+                targetId = GetVarint(command, LayoutField("MarchCommand", "TargetId", 4));
+            }
+
+            var hero1 = 0U;
+            var hero2 = 0U;
+            var hero1Level = 0U;
+            var hero2Level = 0U;
+            var hero1IsAwaken = 0U;
+            var hero2IsAwaken = 0U;
+            var hero1SkinId = 0U;
+            var hero2SkinId = 0U;
+            var hero1Power = 0UL;
+            var hero2Power = 0UL;
+            var radius = 0U;
+            var hero1BreakAll = false;
+            var hero2BreakAll = false;
+            var pet1SerialId = 0UL;
+            var pet2SerialId = 0UL;
+            var initTroops = new List<MapMarchArmyTroop>();
+            var currentTroops = new List<MapMarchArmyTroop>();
+            var slightWoodTroops = new List<MapMarchArmyTroop>();
+            if (GetBytes(marchFields, LayoutField("MarchData", "Army", 20)) is { } armyBytes)
+            {
+                var army = Parse(armyBytes);
+                hero1 = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero1", 1)));
+                hero2 = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero2", 2)));
+                hero1Level = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero1Level", 4)));
+                hero2Level = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero2Level", 6)));
+                hero1IsAwaken = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero1IsAwaken", 5)));
+                hero2IsAwaken = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero2IsAwaken", 7)));
+                hero1SkinId = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero1SkinId", 23)));
+                hero2SkinId = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Hero2SkinId", 24)));
+                hero1Power = GetVarint(army, LayoutField("ArmyData", "Hero1InitBattlePower", 25));
+                hero2Power = GetVarint(army, LayoutField("ArmyData", "Hero2InitBattlePower", 26));
+                radius = CheckedUInt32(GetVarint(army, LayoutField("ArmyData", "Radius", 22)));
+                hero1BreakAll = GetVarint(army, LayoutField("ArmyData", "IsHero1BreakAll", 27)) != 0;
+                hero2BreakAll = GetVarint(army, LayoutField("ArmyData", "IsHero2BreakAll", 28)) != 0;
+                pet1SerialId = GetVarint(army, LayoutField("ArmyData", "Pet1SerialId", 30));
+                pet2SerialId = GetVarint(army, LayoutField("ArmyData", "Pet2SerialId", 31));
+
+                ParseArmyTroops(army, LayoutField("ArmyData", "InitTroops", 3), initTroops);
+                ParseArmyTroops(army, LayoutField("ArmyData", "CurrentTroops", 8), currentTroops);
+                ParseArmyTroops(army, LayoutField("ArmyData", "SlightWoodTroops", 9), slightWoodTroops);
+            }
+
+            if (marchIndex != 0)
+                marches.Add(new MapMarchData
+                {
+                    MarchIndex = marchIndex,
+                    MarchEntityId = entityId,
+                    X = x,
+                    Y = y,
+                    Status = status,
+                    TargetType = targetType,
+                    TargetId = targetId,
+                    Hero1 = hero1,
+                    Hero2 = hero2,
+                    Hero1Level = hero1Level,
+                    Hero2Level = hero2Level,
+                    Hero1IsAwaken = hero1IsAwaken,
+                    Hero2IsAwaken = hero2IsAwaken,
+                    Hero1SkinId = hero1SkinId,
+                    Hero2SkinId = hero2SkinId,
+                    Hero1InitBattlePower = hero1Power,
+                    Hero2InitBattlePower = hero2Power,
+                    Radius = radius,
+                    IsHero1BreakAll = hero1BreakAll,
+                    IsHero2BreakAll = hero2BreakAll,
+                    Pet1SerialId = pet1SerialId,
+                    Pet2SerialId = pet2SerialId,
+                    InitTroops = initTroops,
+                    CurrentTroops = currentTroops,
+                    SlightWoodTroops = slightWoodTroops
+                });
+        }
+
+        foreach (var carriageBytes in GetAllBytes(fields,
+                     LayoutField("MsgGS2CLMapDataReply", "Carriages", 5)))
+        {
+            var carriage = Parse(carriageBytes);
+            var marchIndex = GetVarint(carriage,
+                LayoutField("CarriageDetailedData", "MarchIndex", 1));
+            var entityId = GetVarint(carriage,
+                LayoutField("CarriageDetailedData", "EntityId", 3));
+
+            var x = 0L;
+            var y = 0L;
+            if (GetBytes(carriage, LayoutField("CarriageDetailedData", "Position", 4)) is { } positionBytes)
+            {
+                var position = Parse(positionBytes);
+                x = unchecked((long)GetVarint(position, LayoutField("vector2d", "X", 1)));
+                y = unchecked((long)GetVarint(position, LayoutField("vector2d", "Y", 2)));
+            }
+
+            var resourceValue = 0UL;
+            if (GetBytes(carriage, LayoutField("CarriageDetailedData", "Resource", 6)) is { } resourceBytes)
+            {
+                foreach (var resourceField in Parse(resourceBytes))
+                {
+                    if (resourceField.Number != LayoutField("ResourceSet", "Res", 1) || !resourceField.IsBytes)
+                        continue;
+                    try
+                    {
+                        var resource = Parse(resourceField.Data);
+                        resourceValue += GetVarint(resource, LayoutField("Resource", "Value", 3));
+                    }
+                    catch (ProtocolError)
+                    {
+                    }
+                }
+            }
+
+            var targetType = 0U;
+            var targetId = 0UL;
+            if (GetBytes(carriage, LayoutField("CarriageDetailedData", "Command", 10)) is { } commandBytes)
+            {
+                var command = Parse(commandBytes);
+                targetType = CheckedUInt32(GetVarint(command, LayoutField("MarchCommand", "TargetType", 3)));
+                targetId = GetVarint(command, LayoutField("MarchCommand", "TargetId", 4));
+            }
+
+            if (marchIndex != 0)
+                carriages.Add(new MapCarriageData
+                {
+                    MarchIndex = marchIndex,
+                    EntityId = entityId,
+                    X = x,
+                    Y = y,
+                    Tax = CheckedUInt32(GetVarint(carriage, LayoutField("CarriageDetailedData", "Tax", 5))),
+                    ResourceValue = resourceValue,
+                    TargetType = targetType,
+                    TargetId = targetId
+                });
+        }
+
+        return new MapDataSnapshot
+        {
+            RegionId = GetVarint(fields,
+                LayoutField("MsgGS2CLMapDataReply", "RegionId", 4)),
+            ErrorCode = (int)GetVarint(fields,
+                LayoutField("MsgGS2CLMapDataReply", "ErrorCode", 99)),
+            Marches = marches,
+            Carriages = carriages
+        };
+    }
+
     public static CreateMarchResult ParseCreateMarchReply(byte[] body)
     {
         var fields = Parse(body);
@@ -4752,11 +5046,81 @@ public static class Protocol
     public static ulong ParseMarchRemoveNotice(byte[] body) =>
         GetVarint(Parse(body), LayoutField("MsgGS2CLMarchRemoveNotice", "MarchIndex", 1));
 
+    public sealed class MarchStationNotice
+    {
+        public ulong MarchEntityId { get; init; }
+        public ulong StationedEntityId { get; init; }
+    }
+
+    public static MarchStationNotice ParseMarchStationNotice(byte[] body)
+    {
+        var fields = Parse(body);
+        return new MarchStationNotice
+        {
+            MarchEntityId = GetVarint(fields, LayoutField("MsgGS2CLMarchOutStationedNotice", "MarchEntityId", 1)),
+            StationedEntityId = GetVarint(fields, LayoutField("MsgGS2CLMarchOutStationedNotice", "StationedEntityId", 2))
+        };
+    }
+
+    public static ulong ParseMarchEntityNotice(byte[] body) =>
+        GetVarint(Parse(body), LayoutField("MsgGS2CLMarchCommandUpdateNotice", "MarchEntityId", 1));
+
     /// <summary>
     /// Decoded <c>MsgGS2CLStartMarchTimeDataNotice</c> (0x380B): the server's
     /// own start/end timestamps for one march entity — the authoritative
     /// busy-until bound the farm otherwise has to estimate.
     /// </summary>
+    public sealed record GetPlayerMarchEffectStatus(uint Id, long EndTime);
+
+    public sealed record GetPlayerMarchEffectSnapshot(IReadOnlyList<GetPlayerMarchEffectStatus> Statuses);
+
+    /// <summary>
+    /// Decode the 27CA/GetPlayerMarch reply as the dump defines it:
+    /// EffectData(1) -> Statuses(2) -> repeated StatusInfo(Id=1, EndTime=2).
+    /// This does not claim that these ids are march indexes or march entity ids.
+    /// </summary>
+    public static GetPlayerMarchEffectSnapshot ParseGetPlayerMarchReply(byte[] body)
+    {
+        var statuses = new List<GetPlayerMarchEffectStatus>();
+        foreach (var top in Parse(body))
+        {
+            if (top.Number != 1 || !top.IsBytes)
+                continue;
+
+            try
+            {
+                foreach (var effectField in Parse(top.Data))
+                {
+                    if (effectField.Number != 2 || !effectField.IsBytes)
+                        continue;
+
+                    var statusData = Parse(effectField.Data);
+                    foreach (var statusEntry in statusData)
+                    {
+                        if (statusEntry.Number != 1 || !statusEntry.IsBytes)
+                            continue;
+
+                        try
+                        {
+                            var status = Parse(statusEntry.Data);
+                            var id = CheckedUInt32(GetVarint(status, 1));
+                            var endTime = unchecked((long)GetVarint(status, 2));
+                            statuses.Add(new GetPlayerMarchEffectStatus(id, endTime));
+                        }
+                        catch (ProtocolError)
+                        {
+                        }
+                    }
+                }
+            }
+            catch (ProtocolError)
+            {
+            }
+        }
+
+        return new GetPlayerMarchEffectSnapshot(statuses);
+    }
+
     public sealed class StartMarchTimeData
     {
         public ulong MarchEntityId { get; init; }
@@ -4772,6 +5136,95 @@ public static class Protocol
             MarchEntityId = GetVarint(fields, LayoutField("MsgGS2CLStartMarchTimeDataNotice", "MarchEntityId", 2)),
             StartTime = GetVarint(fields, LayoutField("MsgGS2CLStartMarchTimeDataNotice", "StartTime", 3)),
             EndTime = GetVarint(fields, LayoutField("MsgGS2CLStartMarchTimeDataNotice", "EndTime", 4))
+        };
+    }
+
+    public sealed class MarchCollectTargetData
+    {
+        public ulong MarchEntityId { get; init; }
+        public uint RemainResourceCount { get; init; }
+        public long StartTime { get; init; }
+        public long EndTime { get; init; }
+        public uint AlreadyCollect { get; init; }
+        public uint Speed { get; init; }
+        public uint MaxCollectCount { get; init; }
+        public bool IsProtect { get; init; }
+        public uint Type { get; init; }
+        public ulong EntityId { get; init; }
+        public uint ConfigId { get; init; }
+        public long X { get; init; }
+        public long Y { get; init; }
+        public int ErrorCode { get; init; }
+    }
+
+    public static byte[] BuildGetMarchTargetDataRequest(ulong regionId, ulong marchEntityId) =>
+        Concat(
+            FVarint(LayoutField("MsgCL2GSGetMarchTargetDataRequest", "RegionId", 1), regionId),
+            FVarint(LayoutField("MsgCL2GSGetMarchTargetDataRequest", "EntityId", 2), marchEntityId));
+
+    public static MarchCollectTargetData ParseGetMarchTargetDataReply(byte[] body)
+    {
+        var fields = Parse(body);
+        var errorCode = CheckedInt32(GetVarint(fields,
+            LayoutField("MsgGS2CLGetMarchTargetDataReply", "ErrorCode", 99)));
+        var type = 0U;
+        var entityId = 0UL;
+        var configId = 0U;
+        var x = 0L;
+        var y = 0L;
+        var marchEntityId = 0UL;
+        var remainResource = 0U;
+        var startTime = 0L;
+        var endTime = 0L;
+        var alreadyCollect = 0U;
+        var speed = 0U;
+        var maxCollect = 0U;
+        var isProtect = false;
+
+        if (GetBytes(fields, LayoutField("MsgGS2CLGetMarchTargetDataReply", "TargetData", 1)) is { } targetBytes)
+        {
+            var target = Parse(targetBytes);
+            type = CheckedUInt32(GetVarint(target, LayoutField("MarchTargetData", "Type", 1)));
+            entityId = GetVarint(target, LayoutField("MarchTargetData", "EntityId", 2));
+            configId = CheckedUInt32(GetVarint(target, LayoutField("MarchTargetData", "ConfigId", 3)));
+
+            if (GetBytes(target, LayoutField("MarchTargetData", "Position", 10)) is { } positionBytes)
+            {
+                var position = Parse(positionBytes);
+                x = unchecked((long)GetVarint(position, LayoutField("vector2d", "X", 1)));
+                y = unchecked((long)GetVarint(position, LayoutField("vector2d", "Y", 2)));
+            }
+
+            if (GetBytes(target, LayoutField("MarchTargetData", "CollectData", 6)) is { } collectBytes)
+            {
+                var collect = Parse(collectBytes);
+                remainResource = CheckedUInt32(GetVarint(collect, LayoutField("CollectData", "RemainResourceCount", 4)));
+                marchEntityId = GetVarint(collect, LayoutField("CollectData", "MarchEntityId", 5));
+                startTime = unchecked((long)GetVarint(collect, LayoutField("CollectData", "StartTime", 6)));
+                endTime = unchecked((long)GetVarint(collect, LayoutField("CollectData", "EndTime", 7)));
+                alreadyCollect = CheckedUInt32(GetVarint(collect, LayoutField("CollectData", "AlreadyCollect", 8)));
+                speed = CheckedUInt32(GetVarint(collect, LayoutField("CollectData", "Speed", 9)));
+                maxCollect = CheckedUInt32(GetVarint(collect, LayoutField("CollectData", "MaxCollectCount", 10)));
+                isProtect = GetVarint(collect, LayoutField("CollectData", "IsProtect", 11)) != 0;
+            }
+        }
+
+        return new MarchCollectTargetData
+        {
+            MarchEntityId = marchEntityId,
+            RemainResourceCount = remainResource,
+            StartTime = startTime,
+            EndTime = endTime,
+            AlreadyCollect = alreadyCollect,
+            Speed = speed,
+            MaxCollectCount = maxCollect,
+            IsProtect = isProtect,
+            Type = type,
+            EntityId = entityId,
+            ConfigId = configId,
+            X = x,
+            Y = y,
+            ErrorCode = errorCode
         };
     }
 

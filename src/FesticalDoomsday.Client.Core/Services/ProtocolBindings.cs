@@ -118,7 +118,6 @@ public static class ProtocolBindings
         new("ViewCellEntityCount", "KMsgCl2GsviewCellEntityCountRequest", 0x315E),
         new("GridEntityInfo", "KMsgCl2GsgetGridEntityInfoRequest", 0x3A8D),
         new("GetEntityBaseData", "KMsgCl2GsgetEntityBaseDataRequest", 0x295D),
-        new("GetMarchTargetData", "KMsgCl2GsgetMarchTargetDataRequest", 0x2966),
         new("CityInfoRequest", "KMsgCl2GscityInfoRequest", 0x272B),
         new("CityInfoReply", "KMsgGs2ClcityInfoReply", 0x272C),
         new("CityBuildQueueNotice", "KMsgGs2ClcityBuildQueueNotice", 0x272D),

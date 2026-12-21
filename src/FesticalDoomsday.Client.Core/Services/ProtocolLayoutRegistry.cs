@@ -209,6 +209,16 @@ public static class ProtocolLayoutRegistry
             {
                 ["March"] = 1, ["RegionId"] = 2, ["ErrorCode"] = 99
             },
+            ["MsgMS2GSUpdatePlayerMapDataRequest"] = new Dictionary<string, int>
+            {
+                ["RegionId"] = 1, ["MapData"] = 2
+            },
+            ["MsgGS2CLMapDataReply"] = new Dictionary<string, int>
+            {
+                ["Castle"] = 1, ["Marches"] = 2, ["Scouts"] = 3,
+                ["RegionId"] = 4, ["Carriages"] = 5, ["Presbyters"] = 6,
+                ["Queues"] = 7, ["ForceId"] = 8, ["ErrorCode"] = 99
+            },
             ["MarchData"] = new Dictionary<string, int>
             {
                 ["MarchIndex"] = 1, ["EntityId"] = 3
@@ -417,7 +427,7 @@ public static class ProtocolLayoutRegistry
             },
             ["CarriageCapacityData"] = new Dictionary<string, int> { ["CarriageSendCount"] = 2, ["CarriageReceiveCount"] = 3, ["PlayerId"] = 4, ["TradingPostLevel"] = 5 },
             ["CarriageCapacityInfo"] = new Dictionary<string, int> { ["Datas"] = 1 },
-            ["CarriageDetailedData"] = new Dictionary<string, int> { ["MarchIndex"] = 1, ["EntityId"] = 3, ["Tax"] = 5, ["Resource"] = 6 },
+            ["CarriageDetailedData"] = new Dictionary<string, int> { ["MarchIndex"] = 1, ["EntityId"] = 3, ["Position"] = 4, ["Tax"] = 5, ["Resource"] = 6, ["Command"] = 10 },
             ["CityInfo"] = new Dictionary<string, int> { ["Buildings"] = 1 },
             ["GuildAssistDetail"] = new Dictionary<string, int> { ["PlayerId"] = 1, ["Item"] = 2, ["CompleteAssists"] = 3, ["WaitAssists"] = 4, ["MaxTimes"] = 5, ["HelpedTimes"] = 10, ["IsHelped"] = 11 },
             ["GuildAssistItem"] = new Dictionary<string, int> { ["Type"] = 1, ["Id"] = 2, ["Level"] = 3, ["Param"] = 4 },
@@ -438,6 +448,7 @@ public static class ProtocolLayoutRegistry
             ["MsgCL2GSEatChickenPairingRegisterRequest"] = new Dictionary<string, int> { ["ArmyArray"] = 1 },
             ["MsgCL2GSFreeArenaLiteTopRankRequest"] = new Dictionary<string, int> { ["TargetGrade"] = 1, ["TargetZone"] = 2 },
             ["MsgCL2GSGetCarriageCapacityRequest"] = new Dictionary<string, int> { ["TargetPlayerId"] = 1, ["RegionId"] = 3 },
+            ["MsgS2GSGetPlayerMarchRequest"] = new Dictionary<string, int> { ["PlayerId"] = 1 },
             ["MsgCL2GSGuildAssistHelpOtherRequest"] = new Dictionary<string, int> { ["IsAutoAssist"] = 1 },
             ["MsgCL2GSGuildBuildingListRequest"] = new Dictionary<string, int> { ["RegionId"] = 1 },
             ["MsgCL2GSGuildJoinRequest"] = new Dictionary<string, int> { ["GuildId"] = 1 },
