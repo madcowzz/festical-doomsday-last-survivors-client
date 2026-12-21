@@ -346,20 +346,13 @@ public sealed class FarmTargetMachine
 
                 if (!node.IsOccupied)
                 {
-                    // A free sighting concludes the gather only when the sync
-                    // has actually seen this march on the node (SeenOccupied)
-                    // and the arrival grace has passed. Activated by the
-                    // 0x2957 arrival stop alone, the cache still shows the
-                    // node free for a few seconds — concluding here resolved
-                    // the march mid-gather and re-dispatched its busy hero
-                    // straight into server error 5017 (live-verified).
-                    if (!SeenOccupied)
-                        return now - SentAtUtc > durations.ReturningTtl
-                            ? FarmTargetVerdict.Returned
-                            : FarmTargetVerdict.StillActive;
-                    if (now - PhaseSinceUtc < durations.ActiveFreeGrace)
-                        return FarmTargetVerdict.StillActive;
-                    return FarmTargetVerdict.Returned;
+                    // Never conclude gathering from a bare free-node sync delta.
+                    // Live 298D frames can briefly report free while the march
+                    // is still gathering or while occupancy and stock lag each
+                    // other. Conclusive end evidence comes from remaining == 0,
+                    // node removal/eviction, collect report, march home stop,
+                    // or MarchRemoveNotice.
+                    return FarmTargetVerdict.StillActive;
                 }
 
                 return FarmTargetVerdict.StillActive;
@@ -686,6 +679,7 @@ public static class FarmRecallPolicy
     /// </summary>
     public static bool RearmsRecalledSlots(bool planWasRunning, bool nextPlanEnabled) =>
         nextPlanEnabled && !planWasRunning;
+
 }
 
 /// <summary>When the farm worker thread ends.</summary>
