@@ -91,7 +91,9 @@ public partial class FarmStatusWindow : Window
             });
             var etaLabel = new TextBlock
             {
-                Text = eta > 0 ? $"ETA {FormatEta(eta)}" : "ETA unavailable",
+                Text = state == "returning"
+                    ? "ETA unavailable"
+                    : eta > 0 ? $"ETA {FormatEta(eta)}" : "ETA unavailable",
                 FontSize = 11,
                 Classes = { "caption" }
             };
@@ -123,8 +125,8 @@ public partial class FarmStatusWindow : Window
             Grid.SetColumn(recall, 4);
             grid.Children.Add(recall);
 
-            var startUtc = ParseUtc(GetString(march, "start_utc"));
-            var endUtc = ParseUtc(GetString(march, "end_utc"));
+            var startUtc = state == "returning" ? null : ParseUtc(GetString(march, "start_utc"));
+            var endUtc = state == "returning" ? null : ParseUtc(GetString(march, "end_utc"));
             _etaRows.Add((etaLabel, progress, startUtc, endUtc));
 
             row.Child = grid;

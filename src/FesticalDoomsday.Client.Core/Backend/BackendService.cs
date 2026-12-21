@@ -1731,8 +1731,11 @@ public sealed class BackendService : IDisposable
         private readonly Dictionary<ulong, (long X, long Y, DateTime SeenUtc)> _farmSeenStopEntities = new();
         private readonly Dictionary<ulong, (DateTime? StartUtc, DateTime? EndUtc)> _farmMarchTimes = new();
         private readonly Dictionary<ulong, ulong> _farmMarchTargetPending = new();
+        private readonly Dictionary<ulong, DateTime> _farmMarchTargetPendingUtc = new();
         private readonly Dictionary<ulong, Protocol.MarchCollectTargetData> _farmMarchTargetData = new();
         private IReadOnlyList<Protocol.MapMarchData> _farmActiveMarches = Array.Empty<Protocol.MapMarchData>();
+        private readonly HashSet<ulong> _farmHomeMarchEntityIds = new();
+        private readonly HashSet<ulong> _farmHomeMarchIndexes = new();
         private readonly Dictionary<ulong, string> _farmMarchPhases = new();
         private DateTime _farmLastTargetProbeUtc = DateTime.MinValue;
 
@@ -3051,42 +3054,84 @@ public sealed class BackendService : IDisposable
             PublishCityResources(updated);
 
             var slotIndex = -1;
+            var completedEntityId = 0UL;
+            var completedMarchIndex = 0UL;
+            var returned = false;
             lock (_farmLock)
             {
                 var machine = _farmTargets.Targets.FirstOrDefault(target =>
-                    target.Target.HasPosition && target.Target.X == report.X && target.Target.Y == report.Y);
+                    target.Target.HasPosition
+                    && target.Target.X == report.X
+                    && target.Target.Y == report.Y);
                 if (machine is not null)
+                {
                     slotIndex = machine.Slot.Index;
+                    completedEntityId = machine.MarchEntityId;
+                    completedMarchIndex = machine.MarchIndex;
+                    _farmTargets.Resolve(machine.Slot.Index, returned: true, DateTime.UtcNow,
+                        EstimateFarmTravelLocked(machine));
+                }
 
-                // The collect report is conclusive home evidence for the
-                // march that gathered at this position: release its slot's
-                // busy gate even when the target machine already resolved.
                 var busySlot = _farmMarchBusy
                     .Where(pair => pair.Value.X == report.X && pair.Value.Y == report.Y)
                     .OrderBy(pair => pair.Value.SentAtUtc)
                     .Select(pair => (int?)pair.Key)
                     .FirstOrDefault();
-                if (busySlot is { } releasedSlot)
+                if (busySlot is { } releasedSlot
+                    && _farmMarchBusy.TryGetValue(releasedSlot, out var busy))
                 {
-                    var completedMarch = _farmActiveMarches
-                        .FirstOrDefault(march => _farmMarchBusy.TryGetValue(releasedSlot, out var releasedBusy)
-                            && march.MarchEntityId == releasedBusy.MarchEntityId);
-                    if (completedMarch is not null)
-                    {
-                        _farmMarchPhases.Remove(completedMarch.MarchEntityId);
-                        _farmActiveMarches = _farmActiveMarches
-                            .Where(march => march.MarchEntityId != completedMarch.MarchEntityId)
-                            .ToArray();
-                        _farmMarchTimes.Remove(completedMarch.MarchEntityId);
-                    }
-                    _farmMarchBusy.Remove(releasedSlot);
-                    // A collect report from this slot's node is conclusive
-                    // home evidence too — clear any unknown-outcome
-                    // quarantine so the slot resumes farming on its own.
-                    ClearFarmOutcomeUnknownLocked(releasedSlot);
                     if (slotIndex < 0)
                         slotIndex = releasedSlot;
+                    if (completedEntityId == 0)
+                        completedEntityId = busy.MarchEntityId;
+                    if (completedMarchIndex == 0)
+                        completedMarchIndex = busy.MarchIndex;
+                    _farmMarchBusy.Remove(releasedSlot);
+                    ClearFarmOutcomeUnknownLocked(releasedSlot);
+                    _farmTargets.ClearSlotCooldown(releasedSlot);
+                    returned = true;
                 }
+
+                if (completedEntityId != 0)
+                {
+                    _farmHomeMarchEntityIds.Add(completedEntityId);
+                    _farmMarchPhases.Remove(completedEntityId);
+                    _farmMarchTimes.Remove(completedEntityId);
+                    _farmMarchTargetData.Remove(completedEntityId);
+                    _farmMarchEntities.Remove(completedEntityId);
+                    _farmActiveMarches = _farmActiveMarches
+                        .Where(march => march.MarchEntityId != completedEntityId)
+                        .ToArray();
+                }
+
+                if (completedMarchIndex != 0)
+                {
+                    _farmHomeMarchIndexes.Add(completedMarchIndex);
+                    _farmMarchSlots.Remove(completedMarchIndex);
+                    foreach (var pair in _farmMapMarchIndexes
+                                 .Where(pair => pair.Value == completedMarchIndex)
+                                 .ToArray())
+                        _farmMapMarchIndexes.Remove(pair.Key);
+                    _farmActiveMarches = _farmActiveMarches
+                        .Where(march => march.MarchIndex != completedMarchIndex)
+                        .ToArray();
+                }
+
+                if (machine is not null)
+                    returned = true;
+            }
+
+            if (returned)
+            {
+                PersistFarmRecallFlow("collect_report_home", slotIndex, completedMarchIndex,
+                    completedEntityId, new JsonObject
+                    {
+                        ["opcode"] = "collect_report_mail",
+                        ["x"] = JsonValue.Create(report.X),
+                        ["y"] = JsonValue.Create(report.Y)
+                    });
+                _farmWake.Set();
+                EmitAutoFarmState();
             }
 
             _stats.NoteGatherMarch(basic, report.X, report.Y, slotIndex, DateTime.UtcNow);
@@ -7624,13 +7669,20 @@ public sealed class BackendService : IDisposable
                                 lock (_farmLock)
                                 {
                                     if (_farmMarchTargetPending.ContainsKey(march.MarchEntityId))
-                                        continue;
+                                    {
+                                        if (!_farmMarchTargetPendingUtc.TryGetValue(march.MarchEntityId, out var sentUtc)
+                                            || nowProbe - sentUtc < TimeSpan.FromSeconds(60))
+                                            continue;
+                                        _farmMarchTargetPending.Remove(march.MarchEntityId);
+                                        _farmMarchTargetPendingUtc.Remove(march.MarchEntityId);
+                                    }
                                     var needsProbe = !_farmMarchTimes.TryGetValue(march.MarchEntityId, out var time)
                                         || time.EndUtc is null
                                         || time.EndUtc <= nowProbe;
                                     if (!needsProbe)
                                         continue;
                                     _farmMarchTargetPending[march.MarchEntityId] = march.MarchIndex;
+                                    _farmMarchTargetPendingUtc[march.MarchEntityId] = nowProbe;
                                 }
                                 try
                                 {
@@ -7652,7 +7704,10 @@ public sealed class BackendService : IDisposable
                                 catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
                                 {
                                     lock (_farmLock)
+                                    {
                                         _farmMarchTargetPending.Remove(march.MarchEntityId);
+                                        _farmMarchTargetPendingUtc.Remove(march.MarchEntityId);
+                                    }
                                     PersistFarmRecallFlow("march_target_data_send_failed", -1, march.MarchIndex, march.MarchEntityId,
                                         new JsonObject { ["error"] = exception.Message });
                                 }
@@ -9745,6 +9800,68 @@ public sealed class BackendService : IDisposable
                     }
                 }
 
+                // Prefer the MapData snapshot for startup/reconnect adoption.
+                // This identity is independent of PlayerId and node-profile
+                // decoding, and lets 278D settle the slot before any new search.
+                if (returnedDetail is null && lostDetail is null && blockedDetail is null
+                    && !_farmTargets.Contains(slot.Index))
+                {
+                    var mapMarch = _farmActiveMarches.FirstOrDefault(march =>
+                    {
+                        if (march.MarchEntityId == 0)
+                            return false;
+                        if (_farmMarchSlots.TryGetValue(march.MarchIndex, out var mappedSlot)
+                            && mappedSlot == slot.Index)
+                            return true;
+                        if (_farmMarchEntities.TryGetValue(march.MarchEntityId, out var tracked)
+                            && tracked.Slot == slot.Index)
+                            return true;
+                        var sameHeroes = (march.Hero1 == (uint)slot.Hero1
+                                && march.Hero2 == (uint)slot.Hero2)
+                            || (march.Hero1 == (uint)slot.Hero2
+                                && march.Hero2 == (uint)slot.Hero1);
+                        var sameArmy = march.CurrentTroops?.Count == 1
+                            && march.CurrentTroops?.FirstOrDefault()?.TroopId == slot.TroopId;
+                        return sameHeroes && sameArmy;
+                    });
+
+                    if (mapMarch is not null
+                        && mapMarch.MarchEntityId != 0
+                        && (!_farmMarchPhases.TryGetValue(mapMarch.MarchEntityId, out var mapPhase)
+                            || mapPhase != "returning"))
+                    {
+                        var targetNode = mapMarch.TargetId != 0
+                            ? _farmNodes.TryGet(mapMarch.TargetId, out var knownNode)
+                                ? knownNode
+                                : new WorldEntity
+                                {
+                                    Kind = Protocol.CollectEntityKind,
+                                    EntityId = mapMarch.TargetId,
+                                    X = mapMarch.X,
+                                    Y = mapMarch.Y,
+                                    HasPosition = mapMarch.X != 0 || mapMarch.Y != 0,
+                                    HasOccupancyState = true,
+                                    IsOccupied = true
+                                }
+                            : null;
+
+                        if (targetNode is not null)
+                        {
+                            var adopted = _farmTargets.Adopt(slot.Index, targetNode.EntityId, slot, targetNode, now);
+                            adopted.MarchIndex = mapMarch.MarchIndex;
+                            adopted.MarchEntityId = mapMarch.MarchEntityId;
+                            _farmMarchEntities[mapMarch.MarchEntityId] = (slot.Index, now);
+                            _farmMarchSlots[mapMarch.MarchIndex] = slot.Index;
+                            ClearFarmOutcomeUnknownLocked(slot.Index);
+                            deferredStatus = "active";
+                            deferredSlot = slot;
+                            deferredTarget = targetNode;
+                            deferredIncludeFormation = false;
+                            deferredHandled = true;
+                        }
+                    }
+                }
+
                 // A march the server already stands behind on this node (for
                 // example dispatched before a reconnect) is adopted as the
                 // slot's target instead of marching twice. Skipped when this
@@ -10042,6 +10159,7 @@ public sealed class BackendService : IDisposable
             ulong ownedVehicles = 0;
             FarmTargetMachine[] activeTargets;
             AutoFarmSlotPayload[] activeSlots;
+            Protocol.MapMarchData[] activeMarches;
             lock (_farmLock)
             {
                 activeTargets = _farmTargets.Targets
@@ -10050,15 +10168,32 @@ public sealed class BackendService : IDisposable
                 activeSlots = activeTargets
                     .Select(active => active.Slot)
                     .ToArray();
+                activeMarches = _farmActiveMarches.ToArray();
             }
 
-            if (activeSlots.Any(active =>
-                    active.Hero1 == slot.Hero1 ||
-                    (slot.Hero2 != 0 && (active.Hero1 == slot.Hero2 || active.Hero2 == slot.Hero2)) ||
-                    (active.Hero2 != 0 && active.Hero2 == slot.Hero1)))
+            var heroesBusy = activeMarches.Any(active =>
+                FarmHeroAssignmentPolicy.SlotHeroesBusy(
+                    slot.Hero1,
+                    slot.Hero2,
+                    active.Hero1,
+                    active.Hero2));
+
+            if (heroesBusy)
             {
                 if (ShouldReportFarmIssue(slot.Index))
+                {
+                    var blockingMarch = activeMarches.FirstOrDefault(active =>
+                        FarmHeroAssignmentPolicy.SlotHeroesBusy(
+                            slot.Hero1, slot.Hero2, active.Hero1, active.Hero2));
+                    if (blockingMarch is not null)
+                    {
+                        Log($"Slot {slot.Index + 1}: 278D/278F still marks hero(s) busy; " +
+                            $"blocking MarchIndex={blockingMarch.MarchIndex}, " +
+                            $"MarchEntityId={blockingMarch.MarchEntityId}, " +
+                            $"Hero1={blockingMarch.Hero1}, Hero2={blockingMarch.Hero2}.", "debug");
+                    }
                     EmitAutoFarmStatus("waiting_formation", slot);
+                }
                 return;
             }
 
@@ -10116,16 +10251,6 @@ public sealed class BackendService : IDisposable
                 return;
             }
 
-            var reservedTroops = activeSlots
-                .Where(active => active.TroopId == slot.TroopId)
-                .Aggregate(0UL, (total, active) => total + active.TroopCount);
-            if (troopCount > ownedTroops - Math.Min(ownedTroops, reservedTroops))
-            {
-                if (ShouldReportFarmIssue(slot.Index))
-                    EmitAutoFarmStatus("waiting_formation", slot);
-                return;
-            }
-
             // The vehicle square holds one of two different things:
             // * a troop-type vehicle (consumable Type-4 stack): one unit rides
             //   inside the army troops list, reserved like any other stack;
@@ -10172,16 +10297,6 @@ public sealed class BackendService : IDisposable
                 }
                 else if (FarmCatalog.IsVehicle(slot.VehicleId))
                 {
-                    var reservedVehicles = activeSlots
-                        .Where(active => active.VehicleId == slot.VehicleId && active.VehicleId != active.TroopId)
-                        .Aggregate(0UL, (total, active) => total + 1);
-                    if (ownedVehicles <= reservedVehicles)
-                    {
-                        if (ShouldReportFarmIssue(slot.Index))
-                            EmitAutoFarmStatus("waiting_formation", slot);
-                        return;
-                    }
-
                     troops.Add((slot.VehicleId, 1));
                     effectiveVehicleId = slot.VehicleId;
                 }
@@ -10431,6 +10546,7 @@ public sealed class BackendService : IDisposable
                             {
                                 _farmMarchPhases[reply.MarchEntityId] = "marching";
                                 _farmMarchTargetPending[reply.MarchEntityId] = reply.MarchIndex;
+                                _farmMarchTargetPendingUtc[reply.MarchEntityId] = DateTime.UtcNow;
                             }
                         }
                     }
@@ -10454,7 +10570,10 @@ public sealed class BackendService : IDisposable
                         catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
                         {
                             lock (_farmLock)
+                            {
                                 _farmMarchTargetPending.Remove(reply.MarchEntityId);
+                                _farmMarchTargetPendingUtc.Remove(reply.MarchEntityId);
+                            }
                             PersistFarmRecallFlow("march_target_data_send_failed", slot.Index, reply.MarchIndex, reply.MarchEntityId,
                                 new JsonObject { ["error"] = exception.Message });
                         }
@@ -10993,11 +11112,16 @@ public sealed class BackendService : IDisposable
                                 if (_farmRecallAllRemainingReturns == 0)
                                     _farmRecallAllPaused = false;
                             }
+                            _farmHomeMarchEntityIds.Add(stop.EntityId);
                             _farmMarchEntities.Remove(stop.EntityId);
                             _farmMarchBusy.Remove(slotIndex);
                             _farmMarchPhases.Remove(stop.EntityId);
+                            _farmActiveMarches = _farmActiveMarches
+                                .Where(march => march.MarchEntityId != stop.EntityId)
+                                .ToArray();
                             if (_farmMapMarchIndexes.TryGetValue(stop.EntityId, out var returnedIndex))
                             {
+                                _farmHomeMarchIndexes.Add(returnedIndex);
                                 _farmActiveMarches = _farmActiveMarches
                                     .Where(march => march.MarchIndex != returnedIndex)
                                     .ToArray();
@@ -11433,6 +11557,9 @@ public sealed class BackendService : IDisposable
                                 ? "gathering"
                                 : "marching";
 
+                    var showStartUtc = state == "returning" ? null : startUtc;
+                    var showEndUtc = state == "returning" ? null : endUtc;
+
                     marchData.Add(new JsonObject
                     {
                         ["march_index"] = JsonValue.Create(march.MarchIndex),
@@ -11446,9 +11573,9 @@ public sealed class BackendService : IDisposable
                         ["x"] = JsonValue.Create(march.X),
                         ["y"] = JsonValue.Create(march.Y),
                         ["status"] = march.Status,
-                        ["start_utc"] = startUtc?.ToString("O", CultureInfo.InvariantCulture),
-                        ["end_utc"] = endUtc?.ToString("O", CultureInfo.InvariantCulture),
-                        ["eta_seconds"] = endUtc is { } etaEnd
+                        ["start_utc"] = showStartUtc?.ToString("O", CultureInfo.InvariantCulture),
+                        ["end_utc"] = showEndUtc?.ToString("O", CultureInfo.InvariantCulture),
+                        ["eta_seconds"] = showEndUtc is { } etaEnd
                             ? JsonValue.Create(Math.Max(0, (int)Math.Ceiling((etaEnd - nowForMarch).TotalSeconds)))
                             : null,
                         ["hero1"] = march.Hero1,
@@ -11764,22 +11891,29 @@ public sealed class BackendService : IDisposable
                 return;
             }
 
-            foreach (var oldMarch in _farmActiveMarches)
+            foreach (var entityId in _farmHomeMarchEntityIds.ToArray())
             {
-                if (!snapshot.Marches.Any(march => march.MarchEntityId == oldMarch.MarchEntityId)
-                    && _farmMarchPhases.TryGetValue(oldMarch.MarchEntityId, out var oldPhase)
-                    && oldPhase == "returning")
-                {
-                    _farmMarchPhases.Remove(oldMarch.MarchEntityId);
-                    _farmMarchTimes.Remove(oldMarch.MarchEntityId);
-                    _farmMarchTargetData.Remove(oldMarch.MarchEntityId);
-                }
+                if (!snapshot.Marches.Any(march => march.MarchEntityId == entityId))
+                    _farmHomeMarchEntityIds.Remove(entityId);
             }
-            _farmActiveMarches = snapshot.Marches.ToArray();
+            foreach (var marchIndex in _farmHomeMarchIndexes.ToArray())
+            {
+                if (!snapshot.Marches.Any(march => march.MarchIndex == marchIndex))
+                    _farmHomeMarchIndexes.Remove(marchIndex);
+            }
+
+            var authoritativeMarches = snapshot.Marches
+                .Where(march => !_farmHomeMarchEntityIds.Contains(march.MarchEntityId)
+                    && !_farmHomeMarchIndexes.Contains(march.MarchIndex))
+                .ToArray();
+            _farmActiveMarches = authoritativeMarches;
             var phaseNow = DateTime.UtcNow;
-            foreach (var march in snapshot.Marches)
+            foreach (var march in authoritativeMarches)
             {
                 if (march.MarchEntityId == 0)
+                    continue;
+                if (_farmMarchPhases.TryGetValue(march.MarchEntityId, out var existingPhase)
+                    && existingPhase == "returning")
                     continue;
                 if (_farmMarchTimes.TryGetValue(march.MarchEntityId, out var time)
                     && time.StartUtc is { } start && time.EndUtc is { } end)
@@ -11802,7 +11936,7 @@ public sealed class BackendService : IDisposable
             var targetRegionId = snapshot.RegionId != 0 ? snapshot.RegionId : _farmRegionId;
             if (targetGame is not null && targetRegionId != 0)
             {
-                foreach (var march in snapshot.Marches)
+                foreach (var march in authoritativeMarches)
                 {
                     if (march.MarchEntityId == 0)
                         continue;
@@ -11810,7 +11944,10 @@ public sealed class BackendService : IDisposable
                         ? march.TargetId
                         : march.MarchEntityId;
                     lock (_farmLock)
+                    {
                         _farmMarchTargetPending[march.MarchEntityId] = march.MarchIndex;
+                        _farmMarchTargetPendingUtc[march.MarchEntityId] = DateTime.UtcNow;
+                    }
                     try
                     {
                         var requestBody = Protocol.BuildGetMarchTargetDataRequest(targetRegionId, requestedEntityId);
@@ -11828,14 +11965,17 @@ public sealed class BackendService : IDisposable
                     catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
                     {
                         lock (_farmLock)
+                        {
                             _farmMarchTargetPending.Remove(march.MarchEntityId);
+                            _farmMarchTargetPendingUtc.Remove(march.MarchEntityId);
+                        }
                         PersistFarmRecallFlow("march_target_data_send_failed", -1, march.MarchIndex, march.MarchEntityId,
                             new JsonObject { ["error"] = exception.Message });
                     }
                 }
             }
 
-            var marchIndexes = snapshot.Marches
+            var marchIndexes = authoritativeMarches
                 .Select(march => march.MarchIndex)
                 .Distinct()
                 .OrderBy(index => index)
@@ -11844,13 +11984,13 @@ public sealed class BackendService : IDisposable
             var reconciledSlots = new List<(int Slot, ulong MarchIndex, ulong MarchEntityId)>();
             lock (_farmLock)
             {
-                foreach (var march in snapshot.Marches)
+                foreach (var march in authoritativeMarches)
                 {
                     if (march.MarchEntityId != 0 && march.MarchIndex != 0)
                         _farmMapMarchIndexes[march.MarchEntityId] = march.MarchIndex;
                 }
 
-                foreach (var march in snapshot.Marches)
+                foreach (var march in authoritativeMarches)
                 {
                     if (march.MarchIndex == 0 || march.MarchEntityId == 0)
                         continue;
@@ -11989,11 +12129,16 @@ public sealed class BackendService : IDisposable
                     }
                     else if (_farmMarchBusy.TryGetValue(slot, out var busyState))
                     {
+                        var realNodeEntityId = march.TargetId != 0
+                            ? march.TargetId
+                            : busyState.NodeEntityId;
+                        var realX = march.X != 0 ? march.X : busyState.X;
+                        var realY = march.Y != 0 ? march.Y : busyState.Y;
                         _farmMarchBusy[slot] = (
                             march.MarchEntityId,
-                            busyState.NodeEntityId,
-                            busyState.X,
-                            busyState.Y,
+                            realNodeEntityId,
+                            realX,
+                            realY,
                             busyState.SentAtUtc,
                             busyState.BusyUntilUtc,
                             busyState.GatherSeconds,
@@ -12021,7 +12166,7 @@ public sealed class BackendService : IDisposable
 
             //Log($"MapData 0x278D: Hex={Convert.ToHexString(body).ToLowerInvariant()}; RegionId={snapshot.RegionId}; Error={snapshot.ErrorCode}; MarchCount={snapshot.Marches.Count}", "info");
 
-            var marchDetails = new JsonArray(snapshot.Marches
+            var marchDetails = new JsonArray(authoritativeMarches
                 .Select(march => (JsonNode)new JsonObject
                 {
                     ["march_index"] = JsonValue.Create(march.MarchIndex),
@@ -12120,7 +12265,10 @@ public sealed class BackendService : IDisposable
             if (marchEntityId == 0)
             {
                 lock (_farmLock)
-                    marchEntityId = _farmMarchTargetPending.Keys.FirstOrDefault();
+                {
+                    if (_farmMarchTargetPending.Count == 1)
+                        marchEntityId = _farmMarchTargetPending.Keys.First();
+                }
             }
 
             DateTime? startUtc = null;
@@ -12153,13 +12301,18 @@ public sealed class BackendService : IDisposable
                             _farmMarchTimes[marchEntityId] = (startUtc, endUtc);
                     }
                     var nowCollect = DateTime.UtcNow;
-                    if (startUtc is { } collectStart && endUtc is { } collectEnd)
-                        _farmMarchPhases[marchEntityId] = collectEnd <= nowCollect
-                            ? "returning"
-                            : collectStart <= nowCollect
-                                ? "gathering"
-                                : "marching";
+                    if (!_farmMarchPhases.TryGetValue(marchEntityId, out var existingPhase)
+                        || existingPhase != "returning")
+                    {
+                        if (startUtc is { } collectStart && endUtc is { } collectEnd)
+                            _farmMarchPhases[marchEntityId] = collectEnd <= nowCollect
+                                ? "returning"
+                                : collectStart <= nowCollect
+                                    ? "gathering"
+                                    : "marching";
+                    }
                     _farmMarchTargetPending.Remove(marchEntityId);
+                    _farmMarchTargetPendingUtc.Remove(marchEntityId);
                 }
             }
 
@@ -12249,9 +12402,6 @@ public sealed class BackendService : IDisposable
                                  .Where(march => march.MarchIndex == index)
                                  .ToArray())
                         _farmMarchPhases[marching.MarchEntityId] = "returning";
-                    foreach (var pair in _farmMarchTimes
-                                 .Where(pair => _farmMapMarchIndexes.GetValueOrDefault(pair.Key) == index).ToArray())
-                        _farmMarchTimes.Remove(pair.Key);
                 }
 
                 PersistFarmRecallFlow("recall_ack_success", -1, index, 0,
@@ -12339,10 +12489,20 @@ public sealed class BackendService : IDisposable
                     // deliberately left untouched.
                     if (_farmTargets.CooldownKind(slot) == FarmCooldownKind.WalkHome)
                         _farmTargets.ClearSlotCooldown(slot);
+                    _farmTargets.Remove(slot);
+                    _farmHomeMarchIndexes.Add(marchIndex);
                     if (_farmRecalledSlots.Contains(slot))
-                    {
-                        _farmTargets.Remove(slot);
                         _farmReturnedSlots.Add(slot);
+                    foreach (var pair in _farmMapMarchIndexes
+                                 .Where(pair => pair.Value == marchIndex)
+                                 .ToArray())
+                    {
+                        _farmHomeMarchEntityIds.Add(pair.Key);
+                        _farmMarchEntities.Remove(pair.Key);
+                        _farmMarchTargetData.Remove(pair.Key);
+                        _farmMarchPhases.Remove(pair.Key);
+                        _farmMarchTimes.Remove(pair.Key);
+                        _farmMapMarchIndexes.Remove(pair.Key);
                     }
                     released = true;
                     releasedSlot = slot;
@@ -12388,11 +12548,15 @@ public sealed class BackendService : IDisposable
             {
                 _farmMarchTimes[data.MarchEntityId] = (startUtc, endUtc);
                 var nowTime = DateTime.UtcNow;
-                _farmMarchPhases[data.MarchEntityId] = endUtc is { } end && end <= nowTime
-                    ? "returning"
-                    : startUtc is { } start && start <= nowTime
-                        ? "gathering"
-                        : "marching";
+                if (!_farmMarchPhases.TryGetValue(data.MarchEntityId, out var existingPhase)
+                    || existingPhase != "returning")
+                {
+                    _farmMarchPhases[data.MarchEntityId] = endUtc is { } end && end <= nowTime
+                        ? "returning"
+                        : startUtc is { } start && start <= nowTime
+                            ? "gathering"
+                            : "marching";
+                }
             }
 
             bool known = false;
@@ -12411,17 +12575,7 @@ public sealed class BackendService : IDisposable
                 {
                     known = true;
                     ClearFarmOutcomeUnknownLocked(slot);
-                    if (endUtc is { } pastEnd && pastEnd <= DateTime.UtcNow
-                        && _farmMarchBusy.ContainsKey(slot))
-                    {
-                        // The server's own end time has already passed: this
-                        // march is home whatever the estimates believed.
-                        _farmMarchBusy.Remove(slot);
-                        if (_farmTargets.CooldownKind(slot) == FarmCooldownKind.WalkHome)
-                            _farmTargets.ClearSlotCooldown(slot);
-                        Log($"Auto Farm slot {slot + 1}: server march end time already passed; the army is home.", "debug");
-                    }
-                    else if (endUtc is { } end && _farmMarchBusy.TryGetValue(slot, out var current)
+                    if (endUtc is { } end && _farmMarchBusy.TryGetValue(slot, out var current)
                         && end > DateTime.UtcNow && end < DateTime.UtcNow.AddHours(48)
                         && end != current.BusyUntilUtc)
                     {

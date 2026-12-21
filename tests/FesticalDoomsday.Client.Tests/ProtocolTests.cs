@@ -1289,6 +1289,49 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void MarchTargetData_RequestUsesNodeEntityIdAndReplyCarriesCollectTimes()
+    {
+        const ulong regionId = 1001;
+        const ulong targetNodeId = 424242;
+        const ulong marchEntityId = 515151;
+
+        var request = Protocol.BuildGetMarchTargetDataRequest(regionId, targetNodeId);
+        var requestFields = Protocol.Parse(request);
+        Assert.Equal(regionId, Assert.Single(requestFields, field => field.Number == 1).Varint);
+        Assert.Equal(targetNodeId, Assert.Single(requestFields, field => field.Number == 2).Varint);
+
+        var collectData = Protocol.Concat(
+            Protocol.FVarint(4, 900),
+            Protocol.FVarint(5, marchEntityId),
+            Protocol.FVarint(6, 1_700_000_100),
+            Protocol.FVarint(7, 1_700_000_460),
+            Protocol.FVarint(8, 100),
+            Protocol.FVarint(9, 80),
+            Protocol.FVarint(10, 1000),
+            Protocol.FVarint(11, 1));
+        var targetData = Protocol.Concat(
+            Protocol.FVarint(1, 5),
+            Protocol.FVarint(2, targetNodeId),
+            Protocol.FVarint(3, 6001),
+            Protocol.FMsg(6, collectData));
+        var replyBody = Protocol.Concat(
+            Protocol.FMsg(1, targetData),
+            Protocol.FVarint(99, 0));
+
+        var reply = Protocol.ParseGetMarchTargetDataReply(replyBody);
+        Assert.Equal(0, reply.ErrorCode);
+        Assert.Equal(targetNodeId, reply.EntityId);
+        Assert.Equal(marchEntityId, reply.MarchEntityId);
+        Assert.Equal(900U, reply.RemainResourceCount);
+        Assert.Equal(1_700_000_100L, reply.StartTime);
+        Assert.Equal(1_700_000_460L, reply.EndTime);
+        Assert.Equal(100U, reply.AlreadyCollect);
+        Assert.Equal(80U, reply.Speed);
+        Assert.Equal(1000U, reply.MaxCollectCount);
+        Assert.True(reply.IsProtect);
+    }
+
+    [Fact]
     public void FarmCatalog_CarriesNodeScienceGatesAndTroopSpeeds()
     {
         // world_resource.RequestScience: steel needs tech 5001, oil 5002,

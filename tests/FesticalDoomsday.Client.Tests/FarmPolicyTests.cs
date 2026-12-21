@@ -6,6 +6,15 @@ namespace FesticalDoomsday.Client.Tests;
 public class FarmPolicyTests
 {
     [Fact]
+    public void SlotHeroesBusy_DetectsAnyConfiguredHeroInActiveMarch()
+    {
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 20, 30));
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 30, 10));
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 0, 10, 0));
+        Assert.False(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 30, 40));
+    }
+
+    [Fact]
     public void ArmySelection_UsesRemainingStackWithoutMarchCapacityLimit()
     {
         var slots = new[]

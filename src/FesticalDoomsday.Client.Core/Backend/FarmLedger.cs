@@ -921,6 +921,26 @@ public static class FarmPlanSendPolicy
 }
 
 /// <summary>How much of one army stack remains after all participating slots reserve their selections.</summary>
+public static class FarmHeroAssignmentPolicy
+{
+    public static bool SlotHeroesBusy(
+        ulong slotHero1,
+        ulong slotHero2,
+        ulong activeHero1,
+        ulong activeHero2)
+    {
+        if (slotHero1 == 0)
+            return false;
+
+        if (activeHero1 == slotHero1 || activeHero2 == slotHero1)
+            return true;
+
+        return slotHero2 != 0
+            && (activeHero1 == slotHero2 || activeHero2 == slotHero2);
+    }
+}
+
+/// <summary>How much of one army stack remains after all participating slots reserve their selections.</summary>
 public static class FarmArmySelectionPolicy
 {
     public static ulong TroopsStillFree(
