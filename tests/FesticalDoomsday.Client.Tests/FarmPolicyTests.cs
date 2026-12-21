@@ -123,9 +123,18 @@ public class FarmPolicyTests
         // 5 s after activation: inside the arrival grace, not conclusive.
         Assert.Equal(FarmTargetVerdict.StillActive,
             machine.ObserveNode(free, sentAt.AddSeconds(15), FarmTargetDurations.Default));
-        // 25 s after activation: the march really left the node.
-        Assert.Equal(FarmTargetVerdict.Returned,
+        // A bare free sync remains inconclusive. Only remaining == 0,
+        // node removal/eviction, collect, home-stop or MarchRemove may conclude.
+        Assert.Equal(FarmTargetVerdict.StillActive,
             machine.ObserveNode(free, sentAt.AddSeconds(35), FarmTargetDurations.Default));
+        Assert.Equal(FarmTargetVerdict.EnteredReturning,
+            machine.ObserveNode(new WorldEntity
+            {
+                EntityId = 42,
+                Kind = 103,
+                IsOccupied = true,
+                RemainingResource = 0
+            }, sentAt.AddSeconds(40), FarmTargetDurations.Default));
     }
 
     [Fact]

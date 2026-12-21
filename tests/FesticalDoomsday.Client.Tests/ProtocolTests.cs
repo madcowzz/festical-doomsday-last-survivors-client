@@ -1054,6 +1054,39 @@ public class ProtocolTests
         Assert.Null(report);
     }
 
+    [Fact]
+    public void ParseMapDataReply_ReadsAllMarchIndexesIncludingGaps()
+    {
+        var marchTwo = Protocol.Concat(
+            Protocol.FVarint(1, 2),
+            Protocol.FVarint(3, 281474996163375UL));
+        var marchFour = Protocol.Concat(
+            Protocol.FVarint(1, 4),
+            Protocol.FVarint(3, 281474996163377UL));
+        var marchSeven = Protocol.Concat(
+            Protocol.FVarint(1, 7),
+            Protocol.FVarint(3, 281474996163380UL));
+        var marchEight = Protocol.Concat(
+            Protocol.FVarint(1, 8),
+            Protocol.FVarint(3, 281474996163381UL));
+        var body = Protocol.Concat(
+            Protocol.FVarint(4, 27),
+            Protocol.FMsg(2, marchTwo),
+            Protocol.FMsg(2, marchFour),
+            Protocol.FMsg(2, marchSeven),
+            Protocol.FMsg(2, marchEight),
+            Protocol.FVarint(99, 0));
+
+        var snapshot = Protocol.ParseMapDataReply(body);
+
+        Assert.Equal(27UL, snapshot.RegionId);
+        Assert.Equal(0, snapshot.ErrorCode);
+        Assert.Equal([2UL, 4UL, 7UL, 8UL], snapshot.Marches.Select(march => march.MarchIndex));
+
+        var request = Protocol.BuildUpdatePlayerMapDataRequest(27);
+        Assert.Equal(Protocol.FVarint(1, 27), request);
+    }
+
     // ---- Refinery (TroopEquipFarm) -------------------------------------------
 
     private static byte[] RefinerySeed(uint seedId, ulong count) =>

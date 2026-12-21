@@ -309,6 +309,49 @@ public class AvaloniaWindowSmokeTests
     }
 
     [Fact]
+    public void AutoFarmWindow_OpeningWhileOfflineThenConnectingPreservesSlotPlan()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(
+            typeof(Program),
+            AvaloniaTestIsolationLevel.PerTest);
+
+        session.Dispatch(() =>
+        {
+            var account = new AccountSession("account.json")
+            {
+                IsConnected = false
+            };
+            var slot = account.AutoFarm.Slots[0];
+            slot.Enabled = true;
+            slot.Resource = 2;
+            slot.NodeLevel = 7;
+            slot.Hero1 = 42;
+            slot.Hero2 = 43;
+            slot.VehicleId = 9;
+            slot.TroopId = 7;
+            slot.TroopCount = 250;
+            slot.TargetPercent = 100;
+
+            var window = new AutoFarmWindow(account);
+            window.Show();
+
+            account.IsConnected = true;
+            account.SetFarmArmy([(7, 1000)]);
+
+            Assert.True(account.AutoFarm.Slots[0].Enabled);
+            Assert.Equal(2u, account.AutoFarm.Slots[0].Resource);
+            Assert.Equal(7u, account.AutoFarm.Slots[0].NodeLevel);
+            Assert.Equal(42UL, account.AutoFarm.Slots[0].Hero1);
+            Assert.Equal(43UL, account.AutoFarm.Slots[0].Hero2);
+            Assert.Equal(9u, account.AutoFarm.Slots[0].VehicleId);
+            Assert.Equal(7u, account.AutoFarm.Slots[0].TroopId);
+            Assert.Equal(250UL, account.AutoFarm.Slots[0].TroopCount);
+
+            window.Close();
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public void AutoFarmWindow_PreservesPlanWhileLanguageChanges()
     {
         using var session = HeadlessUnitTestSession.StartNew(
