@@ -824,23 +824,6 @@ public partial class MainWindow : Window
             action = "farm_state",
             account = account.CapturePath
         });
-        window.FarmRecallRequested += slotIndex => TrySendToBackend(account, new
-        {
-            action = "farm_recall",
-            account = account.CapturePath,
-            sub_type = slotIndex
-        });
-        window.FarmRecallAllRequested += () =>
-        {
-            account.AutoFarm.Enabled = false;
-            account.ClearFarmSlotStatuses();
-            account.RefreshFarmChip();
-            TrySendToBackend(account, new
-            {
-                action = "farm_recall_all",
-                account = account.CapturePath
-            });
-        };
         window.FarmRunningChanged += enabled =>
         {
             account.AutoFarm.Enabled = enabled;
@@ -851,12 +834,6 @@ public partial class MainWindow : Window
             if (account.IsConnected)
                 SendAutoFarmPlan(account);
         };
-        window.FarmResumeRequested += slotIndex => TrySendToBackend(account, new
-        {
-            action = "farm_resume",
-            account = account.CapturePath,
-            sub_type = slotIndex
-        });
         window.Closed += (_, _) =>
         {
             if (ReferenceEquals(_autoFarmSettingsWindow, window))

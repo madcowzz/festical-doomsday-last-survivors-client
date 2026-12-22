@@ -235,6 +235,30 @@ public static class FarmCatalog
     public static IReadOnlyList<FarmNodeDefinition> NodesOf(uint resourceType) =>
         NodeRows.Where(node => node.Type == resourceType).OrderBy(node => node.Level).ToList();
 
+    public static ulong NodeStock(uint resourceType, uint level)
+    {
+        var node = Node(resourceType, level);
+        return node?.Stock ?? 0;
+    }
+
+    public static uint NearestNodeLevel(uint resourceType, ulong load)
+    {
+        foreach (var node in NodesOf(resourceType)
+                     .Where(candidate => candidate.Level >= 3)
+                     .OrderBy(candidate => candidate.Level))
+        {
+            if (node.Stock >= load)
+                return node.Level;
+        }
+
+        var knownLevels = NodesOf(resourceType)
+            .Where(candidate => candidate.Level >= 3)
+            .Select(candidate => candidate.Level)
+            .Distinct()
+            .ToArray();
+        return knownLevels.Length == 0 ? 7 : knownLevels.Max();
+    }
+
     public static FarmNodeDefinition? Node(uint resourceType, uint level) =>
         NodeRows.Where(node => node.Type == resourceType)
             .OrderBy(node => Math.Abs((long)node.Level - level))

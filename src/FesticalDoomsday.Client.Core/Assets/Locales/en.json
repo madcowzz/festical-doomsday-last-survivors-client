@@ -448,6 +448,8 @@
     "AutoFarmMax": "Max",
     "AutoFarmTarget": "Target %",
     "AutoFarmSlotSummary": "Load {0} · target {1}% = {2}",
+    "AutoFarmSlotSummaryNode": "Load {0} · target {1}% of level {2} = {3}",
+    "AutoFarmSlotSummaryAuto": "Load {0} · target {1}% of auto level {2} = {3}",
     "AutoFarmOverCapacity": "above this castle's march capacity",
     "AutoFarmDurationHours": "{0}h {1}m",
     "AutoFarmDurationMinutes": "{0}m",

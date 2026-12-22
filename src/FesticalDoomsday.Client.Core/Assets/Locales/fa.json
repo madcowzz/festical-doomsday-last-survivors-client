@@ -448,6 +448,8 @@
     "AutoFarmMax": "حداکثر",
     "AutoFarmTarget": "درصد هدف",
     "AutoFarmSlotSummary": "حمل {0} · هدف {1}٪ = {2}",
+    "AutoFarmSlotSummaryNode": "حمل {0} · هدف {1}٪ از سطح {2} = {3}",
+    "AutoFarmSlotSummaryAuto": "حمل {0} · هدف {1}٪ از سطح خودکار {2} = {3}",
     "AutoFarmOverCapacity": "بیشتر از ظرفیت اعزام این قلعه",
     "AutoFarmDurationHours": "{0} ساعت و {1} دقیقه",
     "AutoFarmDurationMinutes": "{0} دقیقه",

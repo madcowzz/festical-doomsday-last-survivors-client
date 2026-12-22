@@ -1348,6 +1348,18 @@ public class ProtocolTests
         Assert.InRange(prior, 600.0, 1600.0);
         Assert.True(prior < 1000.0, "a below-median stack must start from a slower prior than the default");
         Assert.Equal(0.0, FarmCatalog.CatalogInitialSpeed(999999));
+
+        Assert.Equal(480_000UL, FarmCatalog.NodeStock(FarmCatalog.FoodType, 3));
+        Assert.Equal(720_000UL, FarmCatalog.NodeStock(FarmCatalog.FoodType, 4));
+        Assert.Equal(960_000UL, FarmCatalog.NodeStock(FarmCatalog.WoodType, 5));
+        Assert.Equal(1_200_000UL, FarmCatalog.NodeStock(FarmCatalog.WoodType, 6));
+        Assert.Equal(1_320_000UL, FarmCatalog.NodeStock(FarmCatalog.FoodType, 7));
+        Assert.Equal(660_000UL, FarmCatalog.NodeStock(FarmCatalog.SteelType, 7));
+        Assert.Equal(264_000UL, FarmCatalog.NodeStock(FarmCatalog.OilType, 7));
+
+        Assert.Equal(6u, FarmCatalog.NearestNodeLevel(FarmCatalog.FoodType, 1_100_000));
+        Assert.Equal(7u, FarmCatalog.NearestNodeLevel(FarmCatalog.FoodType, 1_250_000));
+        Assert.Equal(7u, FarmCatalog.NearestNodeLevel(FarmCatalog.FoodType, 1_500_000));
     }
 
     [Fact]

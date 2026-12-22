@@ -22,7 +22,7 @@ namespace FesticalDoomsday.Client.Views;
 /// with a coloured box, and clicking a roster row then places that hero or
 /// unit into the marked square; clicking another row replaces it. A slider
 /// sets how many of the stack march out. The card's live state chip comes
-/// from the backend's slot snapshot; a march out can be recalled from its
+/// from the backend's slot snapshot.
 /// card.
 ///
 /// The rules the game enforces are mirrored here before the plan is sent: a
@@ -147,17 +147,8 @@ public partial class AutoFarmSettingsWindow : Window
     /// <summary>Raised once the panel is up: the host asks the backend for the live slot snapshot.</summary>
     public event Action? FarmStateRequested;
 
-    /// <summary>Raised when a card asks for the march of its slot to come home.</summary>
-    public event Action<int>? FarmRecallRequested;
-
-    /// <summary>Raised when all existing server marches should be recalled.</summary>
-    public event Action? FarmRecallAllRequested;
-
     /// <summary>Raised when the persistent running switch changes.</summary>
     public event Action<bool>? FarmRunningChanged;
-
-    /// <summary>Raised when a recalled slot is re-armed.</summary>
-    public event Action<int>? FarmResumeRequested;
 
     public void ShowFarmStatus(string text, string level) => SetStatus(text, level);
 
@@ -421,32 +412,6 @@ public partial class AutoFarmSettingsWindow : Window
             IsEnabled = false
         };
         ui.Slider.ValueChanged += (_, e) => OnSliderChanged(index, e);
-        var sliderRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,8,*,8,Auto") };
-        sliderRow.Children.Add(ui.CountText);
-        Grid.SetColumn(ui.Slider, 2);
-        sliderRow.Children.Add(ui.Slider);
-        ui.RecallButton = new Button
-        {
-            FontSize = 10.5,
-            Padding = new Thickness(10, 4),
-            IsVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        ui.RecallButton.Click += (_, _) => OnRecallClicked(index);
-        Grid.SetColumn(ui.RecallButton, 4);
-        sliderRow.Children.Add(ui.RecallButton);
-
-        ui.Summary = new TextBlock { FontSize = 10.5, TextWrapping = TextWrapping.Wrap };
-        ui.Summary.Classes.Add("caption");
-
-        ui.StatusLine = new TextBlock
-        {
-            FontSize = 10.5,
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = false
-        };
-        ui.StatusLine.Classes.Add("caption");
-
         ui.NodeLevelCombo = new ComboBox
         {
             Width = 96,
@@ -460,14 +425,34 @@ public partial class AutoFarmSettingsWindow : Window
             FontSize = 10.5,
             VerticalAlignment = VerticalAlignment.Center
         };
-        var nodeLevelRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,8,*") };
-        nodeLevelRow.Children.Add(ui.NodeLevelLabel);
-        Grid.SetColumn(ui.NodeLevelCombo, 2);
-        nodeLevelRow.Children.Add(ui.NodeLevelCombo);
+        var sliderRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,8,*,8,Auto") };
+        sliderRow.Children.Add(ui.CountText);
+        Grid.SetColumn(ui.Slider, 2);
+        sliderRow.Children.Add(ui.Slider);
+
+        var nodeLevelControl = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        nodeLevelControl.Children.Add(ui.NodeLevelLabel);
+        nodeLevelControl.Children.Add(ui.NodeLevelCombo);
+        Grid.SetColumn(nodeLevelControl, 4);
+        sliderRow.Children.Add(nodeLevelControl);
+        ui.Summary = new TextBlock { FontSize = 10.5, TextWrapping = TextWrapping.Wrap };
+        ui.Summary.Classes.Add("caption");
+
+        ui.StatusLine = new TextBlock
+        {
+            FontSize = 10.5,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false
+        };
+        ui.StatusLine.Classes.Add("caption");
 
         ui.Body = new StackPanel { Spacing = 9 };
         ui.Body.Children.Add(squares);
-        ui.Body.Children.Add(nodeLevelRow);
         ui.Body.Children.Add(sliderRow);
 
         var content = new StackPanel { Spacing = 9 };
@@ -1138,7 +1123,7 @@ public partial class AutoFarmSettingsWindow : Window
                 Content = Localizer.Instance["AutoFarmNodeLevelAuto"],
                 Tag = 0u
             });
-            for (uint level = 1; level <= maxLevel; level++)
+            for (uint level = 3; level <= maxLevel; level++)
             {
                 ui.NodeLevelCombo.Items.Add(new ComboBoxItem
                 {
@@ -1147,10 +1132,10 @@ public partial class AutoFarmSettingsWindow : Window
                 });
             }
 
-            var selected = Math.Clamp(slot.NodeLevel, 0, maxLevel);
+            var selected = slot.NodeLevel is >= 3 ? Math.Clamp(slot.NodeLevel, 3, maxLevel) : 0;
             ui.NodeLevelCombo.SelectedIndex = selected == 0
                 ? 0
-                : (int)selected;
+                : (int)selected - 2;
         }
         finally
         {
@@ -1165,6 +1150,7 @@ public partial class AutoFarmSettingsWindow : Window
         if (_slots[index].NodeLevelCombo.SelectedItem is ComboBoxItem item && item.Tag is uint level)
         {
             Plan.Slots[index].NodeLevel = level;
+            RefreshSummary(index);
             ScheduleSave();
         }
     }
@@ -1231,17 +1217,6 @@ public partial class AutoFarmSettingsWindow : Window
         return false;
     }
 
-    private void OnRecallClicked(int index)
-    {
-        var state = index < _account?.FarmSlotStates.Count ? _account.FarmSlotStates[index] : null;
-        if (state is null)
-            return;
-        if (state.State is "paused" or "returned")
-            FarmResumeRequested?.Invoke(index);
-        else
-            FarmRecallRequested?.Invoke(index);
-    }
-
     private void RefreshSummary(int index)
     {
         var slot = Plan.Slots[index];
@@ -1253,8 +1228,20 @@ public partial class AutoFarmSettingsWindow : Window
                           : 0);
         var load = load128 > ulong.MaxValue ? ulong.MaxValue : (ulong)load128;
 
-        var summary = Localizer.Instance.Format("AutoFarmSlotSummary",
-            Number(load), 100, Number(load));
+        var stockLevel = slot.NodeLevel > 0
+            ? slot.NodeLevel
+            : FarmCatalog.NearestNodeLevel(slot.Resource, load);
+        var stock = FarmCatalog.NodeStock(slot.Resource, stockLevel);
+        var collected = stock > 0 ? Math.Min(load, stock) : load;
+        var percent = stock > 0
+            ? (uint)Math.Clamp((double)collected * 100 / stock, 0, 100)
+            : 0u;
+
+        var summary = stock > 0
+            ? Localizer.Instance.Format(
+                slot.NodeLevel > 0 ? "AutoFarmSlotSummaryNode" : "AutoFarmSlotSummaryAuto",
+                Number(load), percent, stockLevel, Number(collected))
+            : Localizer.Instance.Format("AutoFarmSlotSummary", Number(load), 100, Number(load));
         if (slot.TroopId != 0 && TroopsStillFree(slot.TroopId, index) == 0 && slot.TroopCount > 0)
             summary += " · " + Localizer.Instance["AutoFarmStackSpent"];
         ui.Summary!.Text = summary;
@@ -1290,12 +1277,10 @@ public partial class AutoFarmSettingsWindow : Window
         var ui = _slots[index];
         ui.StateChip!.IsVisible = false;
         ui.StatusLine!.IsVisible = false;
-        ui.RecallButton!.IsVisible = false;
         if (_account is null)
         {
             ui.StateChip!.IsVisible = false;
             ui.StatusLine!.IsVisible = false;
-            ui.RecallButton!.IsVisible = false;
             return;
         }
 
@@ -1342,15 +1327,6 @@ public partial class AutoFarmSettingsWindow : Window
             };
         }
 
-        // The recall button reads the real state either way: it is a control,
-        // not a status line.
-        ui.RecallButton!.IsVisible = state is { State: "marching" or "gathering" or "recalling" or "returned" or "paused" };
-        ui.RecallButton.IsEnabled = state is not { State: "recalling" };
-        ui.RecallButton.Content = state is { State: "recalling" }
-            ? Localizer.Instance["AutoFarmRecalling"]
-            : state is { State: "returned" or "paused" }
-                ? Localizer.Instance["AutoFarmResume"]
-                : Localizer.Instance["AutoFarmRecall"];
     }
 
     // ---- the plan card, texts ----------------------------------------------
@@ -1441,7 +1417,6 @@ public partial class AutoFarmSettingsWindow : Window
     {
         SaveButton!.Content = Localizer.Instance["AutoFarmSave"];
         SaveButton.Classes.Set("active", false);
-        RecallAllButton!.Content = Localizer.Instance["AutoFarmRecallAll"];
         FarmRunningLabel!.Text = Localizer.Instance[Plan.Enabled
             ? "AutoFarmRunningSwitchOn"
             : "AutoFarmRunningSwitchOff"];
@@ -1513,27 +1488,6 @@ public partial class AutoFarmSettingsWindow : Window
     /// farm by itself — the toolbar Start AutoFarm toggle does that, with
     /// exactly this saved list, whenever the user flips it.
     /// </summary>
-    private void RecallAll_Click(object? sender, RoutedEventArgs e)
-    {
-        Plan.Enabled = false;
-        if (FarmRunningSwitch is not null)
-        {
-            _building = true;
-            try
-            {
-                FarmRunningSwitch.IsChecked = false;
-            }
-            finally
-            {
-                _building = false;
-            }
-        }
-        FarmRunningLabel!.Text = Localizer.Instance["AutoFarmRunningSwitchOff"];
-        RefreshAllSlots();
-        FarmRecallAllRequested?.Invoke();
-        SetStatus(Localizer.Instance["AutoFarmRecallAllStarted"], "info");
-    }
-
     private void OnFarmRunningChanged(object? sender, RoutedEventArgs e)
     {
         if (_building)
@@ -1690,7 +1644,6 @@ public partial class AutoFarmSettingsWindow : Window
         public Border VehicleSquare = null!;
         public Slider Slider = null!;
         public TextBlock CountText = null!;
-        public Button RecallButton = null!;
         public Button Enable = null!;
         public TextBlock EnableText = null!;
         public StackPanel Body = null!;
