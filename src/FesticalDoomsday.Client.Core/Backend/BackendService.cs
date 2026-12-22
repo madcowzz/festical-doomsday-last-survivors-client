@@ -9859,49 +9859,6 @@ public sealed class BackendService : IDisposable
                     }
                 }
 
-                // A march the server already stands behind on this node (for
-                // example dispatched before a reconnect) is adopted as the
-                // slot's target instead of marching twice. Skipped when this
-                // pass already resolved the slot above, and when the node is
-                // the one this slot resolved within the last 3 minutes —
-                // that occupied sighting is the slot's OWN finishing march
-                // (the sync still shows it occupied right after the resolve),
-                // not a pre-existing march; adopting it reset the walk-home
-                // travel to zero and walked straight into a 5017 (live-verified).
-                if (returnedDetail is null && lostDetail is null && blockedDetail is null &&
-                    !_farmTargets.Contains(slot.Index) &&
-                    _farmPlayerId != 0)
-                {
-                    var used = _farmTargets.TargetedIds;
-                    var activeNode = _farmNodes.Values.FirstOrDefault(node =>
-                        !used.Contains(node.EntityId) &&
-                        node.Kind == Protocol.CollectEntityKind &&
-                        node.PlayerId == _farmPlayerId &&
-                        node.IsOccupied &&
-                        !_farmTargets.RecentlyResolvedNode(slot.Index, node.EntityId, now, TimeSpan.FromMinutes(3)) &&
-                        NodeMatches(node, slot));
-                    if (activeNode is not null)
-                    {
-                        _farmTargets.Adopt(slot.Index, activeNode.EntityId, slot, activeNode, now);
-                        // Conclusive evidence: the slot's own march is standing
-                        // on this node. Whatever the earlier dispatch reply
-                        // (or its absence) said, the outcome is now known —
-                        // clear any unknown-outcome quarantine and farm on.
-                        if (IsFarmOutcomeUnknownLocked(slot.Index))
-                        {
-                            ClearFarmOutcomeUnknownLocked(slot.Index);
-                            deferredLogs.Add(($"Auto Farm slot {slot.Index + 1}: found its own march gathering; " +
-                                "the unknown outcome is resolved and the slot resumes farming without a reconnect.", "warn"));
-                        }
-
-                        deferredStatus = "active";
-                        deferredSlot = slot;
-                        deferredTarget = activeNode;
-                        deferredIncludeFormation = false;
-                        deferredHandled = true;
-                    }
-                }
-
                 // No conclusive sighting of this slot's own march. Its
                 // unknown-outcome quarantine is time-boxed: inside the window
                 // the slot waits (reported, not silent); once the window
@@ -10129,8 +10086,6 @@ public sealed class BackendService : IDisposable
                 if (now - _farmLastNoNodeNoticeUtc >= TimeSpan.FromMinutes(1))
                 {
                     _farmLastNoNodeNoticeUtc = DateTime.UtcNow;
-                    var diagnostic = BuildFarmNodeDiagnostics(slot, "no_node_passed_selector");
-                    PersistFarmNodeDiagnostic(slot, diagnostic);
                 }
                 return;
             }
@@ -10155,15 +10110,11 @@ public sealed class BackendService : IDisposable
             ulong ownedTroops;
             ulong ownedVehicles = 0;
             FarmTargetMachine[] activeTargets;
-            AutoFarmSlotPayload[] activeSlots;
             Protocol.MapMarchData[] activeMarches;
             lock (_farmLock)
             {
                 activeTargets = _farmTargets.Targets
                     .Where(active => active.Slot.Index != slot.Index)
-                    .ToArray();
-                activeSlots = activeTargets
-                    .Select(active => active.Slot)
                     .ToArray();
                 activeMarches = _farmActiveMarches.ToArray();
             }
@@ -10224,11 +10175,8 @@ public sealed class BackendService : IDisposable
                 {
                     if (ShouldReportFarmIssue(slot.Index))
                     {
-                        var diagnostic = BuildFarmNodeDiagnostics(slot, "stock_reserved_by_active_marches");
                         EmitAutoFarmStatus("no_free_node", slot,
-                            detail: "The target node stock is already reserved by another active march.",
-                            diagnostics: diagnostic);
-                        PersistFarmNodeDiagnostic(slot, diagnostic);
+                            detail: "The target node stock is already reserved by another active march.");
                     }
                     return;
                 }
@@ -10361,15 +10309,6 @@ public sealed class BackendService : IDisposable
                     if (discarded > 0)
                         Log($"Discarding {discarded} stale create-march {(discarded == 1 ? "reply" : "replies")} before dispatching slot {slot.Index + 1}.", "warn");
 
-                    PersistFarmRecallFlow("march_dispatch_requested", slot.Index, 0, 0,
-                        new JsonObject
-                        {
-                            ["node_entity_id"] = JsonValue.Create(target.EntityId),
-                            ["node_x"] = JsonValue.Create(target.X),
-                            ["node_y"] = JsonValue.Create(target.Y),
-                            ["troop_id"] = JsonValue.Create(dispatchedSlot.TroopId),
-                            ["troop_count"] = JsonValue.Create(dispatchedSlot.TroopCount)
-                        });
                     game.Send(request);
                     // The server's create-march reply can legitimately lag:
                     // a dispatch sent while the previous march was still
@@ -10625,8 +10564,23 @@ public sealed class BackendService : IDisposable
             }
         }
 
-        private static readonly object FarmNodeDiagnosticLogLock = new();
         private static readonly object FarmRecallFlowLogLock = new();
+        private static readonly object FarmNodeDiagnosticLogLock = new();
+
+        private static bool FarmJsonlLoggingEnabled
+        {
+            get
+            {
+                if (Environment.GetCommandLineArgs().Any(arg =>
+                    string.Equals(arg, "--farm-log", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+
+                var value = Environment.GetEnvironmentVariable("FESTICAL_FARM_LOG");
+                return string.Equals(value, "1", StringComparison.Ordinal)
+                    || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase);
+            }
+        }
 
         private static string FarmRecallFlowLogPath => Path.Combine(
             AppContext.BaseDirectory,
@@ -10636,6 +10590,9 @@ public sealed class BackendService : IDisposable
         private void PersistFarmRecallFlow(string eventName, int slotIndex, ulong marchIndex,
             ulong marchEntityId, JsonObject? details = null)
         {
+            if (!FarmJsonlLoggingEnabled)
+                return;
+
             try
             {
                 var entry = new JsonObject
@@ -10669,6 +10626,9 @@ public sealed class BackendService : IDisposable
 
         private void PersistFarmNodeDiagnostic(AutoFarmSlotPayload slot, JsonObject diagnostic)
         {
+            if (!FarmJsonlLoggingEnabled)
+                return;
+
             try
             {
                 var entry = new JsonObject
@@ -11227,13 +11187,6 @@ public sealed class BackendService : IDisposable
                     marchEntityId = _farmLatestMoveEntityId;
             }
 
-            PersistFarmRecallFlow("recall_resolved", slotIndex, marchIndex, marchEntityId,
-                new JsonObject
-                {
-                    ["recalled"] = _farmRecalledSlots.Contains(slotIndex),
-                    ["game_connected"] = _game is not null
-                });
-
             if (marchIndex == 0)
             {
                 PersistFarmRecallFlow("recall_blocked_unknown_march_index", slotIndex, 0, marchEntityId,
@@ -11309,76 +11262,6 @@ public sealed class BackendService : IDisposable
 
 
 
-
-        /// <summary>
-        /// Recall every out march when the farm stops: each slot's
-        /// server-assigned MarchIndex (from its target machine, its busy
-        /// entry or the dispatch-time mapping — whichever survived) gets a
-        /// MoveBack and the slot is parked as recalled. The commands are
-        /// issued back-to-back without awaiting replies or home arrivals;
-        /// the troops come home on the server's schedule, and a fresh Start
-        /// re-arms the slots as usual.
-        /// </summary>
-        private void RecallAllFarmMarchesOnStop()
-        {
-            List<(int SlotIndex, ulong MarchIndex)> recalls;
-            ulong regionId;
-            lock (_farmLock)
-            {
-                var bySlot = new Dictionary<int, ulong>();
-                foreach (var machine in _farmTargets.Targets)
-                {
-                    if (machine.MarchIndex != 0)
-                        bySlot[machine.Slot.Index] = machine.MarchIndex;
-                }
-                foreach (var (slotIndex, busy) in _farmMarchBusy)
-                {
-                    if (busy.MarchIndex != 0 && !bySlot.ContainsKey(slotIndex))
-                        bySlot[slotIndex] = busy.MarchIndex;
-                }
-                foreach (var (marchIndex, slotIndex) in _farmMarchSlots)
-                {
-                    if (!bySlot.ContainsKey(slotIndex))
-                        bySlot[slotIndex] = marchIndex;
-                }
-
-                foreach (var slotIndex in bySlot.Keys)
-                {
-                    _farmRecalledSlots.Add(slotIndex);
-                    _farmReturnedSlots.Remove(slotIndex);
-                }
-                recalls = bySlot
-                    .Select(pair => (pair.Key, pair.Value))
-                    .OrderBy(pair => pair.Key)
-                    .ToList();
-                regionId = _farmRegionId;
-            }
-
-            if (recalls.Count == 0)
-                return;
-
-            var game = _game;
-            var sent = 0;
-            foreach (var (slotIndex, marchIndex) in recalls)
-            {
-                if (game is null || regionId == 0)
-                    break;
-                try
-                {
-                    SendFarmMoveBack(game, regionId, marchIndex);
-                    sent++;
-                }
-                catch (Exception exception) when (exception is IOException or ObjectDisposedException
-                                                   or SocketException or InvalidOperationException)
-                {
-                    Log($"Auto Farm slot {slotIndex + 1}: the stop-recall could not be sent: {exception.Message}", "warn");
-                }
-            }
-
-            Log($"Auto Farm stopped: recall ordered for {sent} of {recalls.Count} marching slot(s); " +
-                "the troops are on their way home (not waited for).", "info");
-            EmitAutoFarmState();
-        }
 
         private void RecallFarmMarchIndex(ulong marchIndex)
         {
@@ -11853,12 +11736,6 @@ public sealed class BackendService : IDisposable
                     // Entity identity is intentionally not used for Recall All without a local slot match.
                 }
 
-                PersistFarmRecallFlow("march_entity_notice", slotIndex, 0, marchEntityId,
-                    new JsonObject
-                    {
-                        ["opcode"] = opcode,
-                        ["stationed_entity_id"] = JsonValue.Create(stationedEntityId)
-                    });
             }
 
             if (_farmMapMarchIndexes.TryGetValue(marchEntityId, out var marchIndex)
@@ -15539,32 +15416,6 @@ public sealed class BackendService : IDisposable
                 game.Handshake(playerId: playerId, burst: true,
                     timeout: Math.Clamp(deadline - Monotonic.Now, 1.0, 10.0), quiet: 1.0);
 
-                // Authoritative startup probe: ask the game server for this
-                // player's march snapshot. 27CA is already logged raw in the
-                // recall-flow JSONL, which lets us verify MarchIndex + entity
-                // identity without guessing or treating entity ids as indexes.
-                try
-                {
-                    game.Send(Protocol.Pack(0x27C9,
-                        Protocol.FVarint(Protocol.LayoutField("MsgS2GSGetPlayerMarchRequest", "PlayerId", 1), playerId)));
-                    PersistFarmRecallFlow("startup_player_march_requested", -1, 0, 0,
-                        new JsonObject
-                        {
-                            ["opcode"] = "0x27C9",
-                            ["player_id"] = JsonValue.Create(playerId)
-                        });
-                }
-                catch (Exception exception) when (exception is IOException or ObjectDisposedException
-                                                   or SocketException or InvalidOperationException)
-                {
-                    PersistFarmRecallFlow("startup_player_march_request_failed", -1, 0, 0,
-                        new JsonObject { ["error"] = exception.Message });
-                }
-
-                // Drain what still follows until the pushes pause. A quiet
-                // quarter of a second means the startup burst is over; the
-                // fixed two-second wait that was here kept every account, and
-                // its connect slot, idle for no reason.
                 var until = Math.Min(Monotonic.Now + 2.0, deadline);
                 while (Monotonic.Now < until)
                 {
