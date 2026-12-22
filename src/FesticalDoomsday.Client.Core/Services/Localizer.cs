@@ -151,9 +151,6 @@ public sealed class Localizer : INotifyPropertyChanged
             LanguageChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Switches between English and Persian; kept for the two-language callers.</summary>
-    public void SetLanguage(bool persian) => SetLanguage(persian ? "fa" : EnglishCode);
-
     private string Normalize(string? code)
     {
         if (string.IsNullOrWhiteSpace(code))

@@ -1341,9 +1341,6 @@ public partial class MainWindow : Window
             ApplyLanguage(picked.Code);
     }
 
-    /// <summary>Switches between English and Persian; kept for the two-language callers.</summary>
-    internal void ApplyLanguage(bool persian) => ApplyLanguage(persian ? "fa" : "en");
-
     internal void ApplyLanguage(string code)
     {
         Localizer.Instance.SetLanguage(code);
@@ -2969,6 +2966,11 @@ public partial class MainWindow : Window
 
                     var farmEnabled = message.TryGetProperty("enabled", out var farmStateEnabled) &&
                                       farmStateEnabled.ValueKind == JsonValueKind.True;
+                    var activeMarchCount = message.TryGetProperty("marches", out var marches) &&
+                                           marches.ValueKind == JsonValueKind.Array
+                        ? marches.GetArrayLength()
+                        : 0;
+                    account.ActiveFarmMarchCount = activeMarchCount;
                     account.ApplyFarmState(farmEnabled, states);
                     account.FarmRunning = farmEnabled;
                     if (_autoFarmSettingsWindow is { } stateWindow &&

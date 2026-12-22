@@ -46,7 +46,7 @@ public class WpfWindowSmokeTests
 
                 foreach (var persian in new[] { false, true })
                 {
-                    Localizer.Instance.SetLanguage(persian);
+                    Localizer.Instance.SetLanguage(persian ? "fa" : "en");
                     var language = persian ? "fa" : "en";
 
                     var account = new AccountSession("golden-account.json")
@@ -85,7 +85,7 @@ public class WpfWindowSmokeTests
                         new AutoFarmWindow(account));
                 }
 
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 // Close the StartupUri MainWindow so it unsubscribes from
                 // Localizer.LanguageChanged and cannot leak into later UI
                 // tests running on other threads. Do not Shutdown the app:

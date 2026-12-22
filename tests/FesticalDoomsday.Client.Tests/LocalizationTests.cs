@@ -18,11 +18,11 @@ public class LocalizationTests
         localizer.LanguageChanged += handler;
         try
         {
-            localizer.SetLanguage(true);
+            localizer.SetLanguage("fa");
             Assert.True(localizer.IsPersian);
 
             raised = false;
-            localizer.SetLanguage(false);
+            localizer.SetLanguage("en");
 
             Assert.True(raised);
             Assert.False(localizer.IsPersian);
@@ -31,7 +31,7 @@ public class LocalizationTests
         finally
         {
             localizer.LanguageChanged -= handler;
-            localizer.SetLanguage(false);
+            localizer.SetLanguage("en");
         }
     }
 
@@ -132,14 +132,14 @@ public class LocalizationTests
         try
         {
             SynchronizationContext.SetSynchronizationContext(uiContext);
-            localizer.SetLanguage(true);
+            localizer.SetLanguage("fa");
             Assert.True(localizer.IsPersian);
-            localizer.SetLanguage(false);
+            localizer.SetLanguage("en");
             Assert.False(localizer.IsPersian);
             raised = 0;
 
             SynchronizationContext.SetSynchronizationContext(otherContext);
-            localizer.SetLanguage(true);
+            localizer.SetLanguage("fa");
 
             // Not applied inline: the change is posted to the captured context.
             Assert.False(localizer.IsPersian);
@@ -167,13 +167,13 @@ public class LocalizationTests
         try
         {
             SynchronizationContext.SetSynchronizationContext(firstContext);
-            localizer.SetLanguage(true);
+            localizer.SetLanguage("fa");
             Assert.True(localizer.IsPersian);
 
             // A newer UI session (a recreated dispatcher) must be adopted and
             // raise inline, not post to the previous session's context.
             SynchronizationContext.SetSynchronizationContext(dispatcherContext);
-            localizer.SetLanguage(false);
+            localizer.SetLanguage("en");
 
             Assert.False(localizer.IsPersian);
             Assert.Equal(0, firstContext.PendingCount);

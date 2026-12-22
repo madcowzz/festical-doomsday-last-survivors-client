@@ -27,7 +27,7 @@ public class AvaloniaWindowSmokeTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var account = new AccountSession("account.json");
             var window = new AccountStatsWindow(account);
             window.Show();
@@ -99,7 +99,7 @@ public class AvaloniaWindowSmokeTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -120,12 +120,12 @@ public class AvaloniaWindowSmokeTests
             try
             {
                 Assert.Equal(Localizer.Instance["BagWindowTitle"], window.Title);
-                Localizer.Instance.SetLanguage(true);
+                Localizer.Instance.SetLanguage("fa");
                 Assert.Equal(Localizer.Instance["BagWindowTitle"], window.Title);
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -146,12 +146,12 @@ public class AvaloniaWindowSmokeTests
             try
             {
                 Assert.Equal(Localizer.Instance["BagTitle"], window.Title);
-                Localizer.Instance.SetLanguage(true);
+                Localizer.Instance.SetLanguage("fa");
                 Assert.Equal(Localizer.Instance["BagTitle"], window.Title);
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -371,10 +371,10 @@ public class AvaloniaWindowSmokeTests
             Assert.True(window.HumanSimCheck.IsChecked);
             Assert.True(window.DevModeCheck.IsChecked);
 
-            Localizer.Instance.SetLanguage(true);
+            Localizer.Instance.SetLanguage("fa");
             Assert.True(window.HumanSimCheck.IsChecked);
             Assert.Equal(250UL, account.AutoFarm.Slots[0].TroopCount);
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
 
             window.Close();
         }, CancellationToken.None);
@@ -389,7 +389,7 @@ public class AvaloniaWindowSmokeTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var window = new AutoCollectRewardsWindow(initialEnabled: true);
             window.Show();
             try
@@ -408,7 +408,7 @@ public class AvaloniaWindowSmokeTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -423,7 +423,7 @@ public class AvaloniaWindowSmokeTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var window = new AllianceTechnologyWindow(initialEnabled: true);
             window.Show();
             try
@@ -474,7 +474,7 @@ public class AvaloniaWindowSmokeTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -489,7 +489,7 @@ public class AvaloniaWindowSmokeTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var account = new AccountSession("account.json");
             var window = new GrowUpWindow(account);
             window.Show();
@@ -550,7 +550,7 @@ public class AvaloniaWindowSmokeTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -565,7 +565,7 @@ public class AvaloniaWindowSmokeTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var account = new AccountSession("account.json");
             var window = new GrowUpWindow(account);
             window.Show();
@@ -688,7 +688,7 @@ public class AvaloniaWindowSmokeTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);
@@ -703,7 +703,7 @@ public class AvaloniaWindowSmokeTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var account = new AccountSession("account.json");
             var window = new RefineryWindow(account);
             window.Show();
@@ -754,7 +754,7 @@ public class AvaloniaWindowSmokeTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         }, CancellationToken.None);

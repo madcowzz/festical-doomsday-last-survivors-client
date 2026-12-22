@@ -48,7 +48,7 @@ public class UpdateOpcodesProgressTests
             UpdateOpcodesWindow? window = null;
             try
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 var gameRoot = CreateGameInstall(directory);
                 // "Up to date" now also requires the protocol layout file to
                 // exist next to the opcode table (it is regenerated when
@@ -111,7 +111,7 @@ public class UpdateOpcodesProgressTests
             finally
             {
                 window?.Close();
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 Directory.Delete(directory, recursive: true);
             }
         }, CancellationToken.None);
@@ -126,7 +126,7 @@ public class UpdateOpcodesProgressTests
 
         session.Dispatch(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             UpdateOpcodesWindow? window = null;
@@ -166,7 +166,7 @@ public class UpdateOpcodesProgressTests
             finally
             {
                 window?.Close();
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 Directory.Delete(directory, recursive: true);
             }
         }, CancellationToken.None);

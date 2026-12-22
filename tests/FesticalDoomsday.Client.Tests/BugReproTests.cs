@@ -684,7 +684,7 @@ public class BugReproTests
     public void Localizer_PersianVersionTip_MentionsCurrentVersion()
     {
         var localizer = new Localizer();
-        localizer.SetLanguage(true);
+        localizer.SetLanguage("fa");
 
         Assert.Contains("۴.۴.۰", localizer["VersionTip"]);
         Assert.Contains("4.4.0", localizer["Version"]);
