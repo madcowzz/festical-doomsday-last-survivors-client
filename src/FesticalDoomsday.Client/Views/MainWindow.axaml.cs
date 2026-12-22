@@ -75,7 +75,6 @@ public partial class MainWindow : Window
     private bool _giftCollectEnabled;
     private bool _allianceTechEnabled;
     /// <summary>Auto Connect is off by default and stays off until the user turns it on from the menu.</summary>
-    private bool _autoConnectEnabled;
     private bool _consoleVisible = true;
     private DotState _dotState = (DotState)(-1);
     private string _statusMessage = string.Empty;
@@ -132,7 +131,6 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = this;
         Icon = LoadWindowIcon();
-        UpdateAutoConnectMenu();
         AccountCards.ItemsSource = _visibleAccounts;
         AccountTree.ItemsSource = _accountGroups;
         ConsoleList.ItemsSource = _console;
@@ -658,6 +656,21 @@ public partial class MainWindow : Window
 
         if (account.CustomName != result.CustomName)
             account.CustomName = result.CustomName;
+
+        account.AutoReconnectEnabled = result.AutoReconnect;
+        account.AutoReconnectTimeoutSeconds = result.AutoReconnectTimeoutSeconds;
+        account.AutoReconnectRetries = result.AutoReconnectRetries;
+        if (account.IsConnected || account.IsConnecting)
+        {
+            TrySendToBackend(account, new
+            {
+                action = "configure_auto_reconnect",
+                account = account.CapturePath,
+                enabled = result.AutoReconnect,
+                timeout_seconds = result.AutoReconnectTimeoutSeconds,
+                retries = result.AutoReconnectRetries
+            });
+        }
 
         if (account.AutoFarm.Enabled != result.AutoFarm)
         {
@@ -1541,6 +1554,34 @@ public partial class MainWindow : Window
         AddLog(Localizer.Instance.Format("TextAddedAccountCredentialsRemain", account.DisplayName), "success");
     }
 
+    private async Task StartAutoReconnectAccountsAsync()
+    {
+        var pending = _accounts.Where(account =>
+            account.AutoReconnectEnabled && !account.IsConnected && !account.IsConnecting).ToArray();
+        if (pending.Length == 0)
+            return;
+
+        _bulkConnectRunning = true;
+        AccountCards.IsEnabled = false;
+        RefreshUi();
+        try
+        {
+            await ConnectPacing.RunAsync(pending, account =>
+            {
+                var customServerHost = account.UseCustomServer && !string.IsNullOrWhiteSpace(account.CustomServerHost)
+                    ? account.CustomServerHost
+                    : null;
+                return ConnectAccountAsync(account, customServerHost);
+            }, cancelled: () => _windowClosed);
+        }
+        finally
+        {
+            _bulkConnectRunning = false;
+            AccountCards.IsEnabled = true;
+            RefreshUi();
+        }
+    }
+
     private void LoadAccounts()
     {
         foreach (var path in _store.Load())
@@ -1666,7 +1707,6 @@ public partial class MainWindow : Window
         LeaveSelectedMenuItem.IsEnabled = hasConnectedSelectedAccount && !busy;
         // Turning Auto Connect on connects the offline accounts one after
         // another: it waits until no other account operation is running.
-        AutoConnectOnMenuItem.IsEnabled = !busy;
 
         var total = _accounts.Count;
         var selectedCount = _accounts.Count(account => account.IsSelected);
@@ -2093,6 +2133,34 @@ public partial class MainWindow : Window
         UpdateControls();
     }
 
+    private void SetSelectedAutoReconnect(bool enabled)
+    {
+        var targets = GetSelectedAccounts();
+        foreach (var account in targets)
+        {
+            account.AutoReconnectEnabled = enabled;
+            if (account.IsConnected || account.IsConnecting)
+            {
+                TrySendToBackend(account, new
+                {
+                    action = "configure_auto_reconnect",
+                    account = account.CapturePath,
+                    enabled,
+                    timeout_seconds = account.AutoReconnectTimeoutSeconds,
+                    retries = account.AutoReconnectRetries
+                });
+            }
+        }
+
+        SetStatus(Localizer.Instance.Format("TextAutoReconnectSetForSelected",
+            Localizer.Instance[enabled ? "CommonEnabled" : "CommonDisabled"], targets.Count),
+            enabled ? "success" : "info");
+        UpdateControls();
+    }
+
+    private void EnableAutoReconnectMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoReconnect(true);
+    private void DisableAutoReconnectMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoReconnect(false);
+
     private void EnableAutoRefineryMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoRefinery(true);
     private void DisableAutoRefineryMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoRefinery(false);
 
@@ -2358,93 +2426,6 @@ public partial class MainWindow : Window
             AccountCards.IsEnabled = true;
             RefreshUi();
         }
-    }
-
-    // ---- Auto Connect ------------------------------------------------------
-
-    /// <summary>Shows the Auto Connect state in the menu; OFF is the default.</summary>
-    private void UpdateAutoConnectMenu()
-    {
-        AutoConnectOnMenuItem.IsChecked = _autoConnectEnabled;
-        AutoConnectOffMenuItem.IsChecked = !_autoConnectEnabled;
-        AutoConnectMenuItem.Header = _autoConnectEnabled ? "Auto Connect: ON" : "Auto Connect: OFF";
-    }
-
-    /// <summary>
-    /// Auto Connect is off by default. While it is on, the backend connects
-    /// any account that goes offline again right away: the server dropped
-    /// it, the user disconnected it, or a connect failed.
-    /// </summary>
-    private async void AutoConnectOn_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_autoConnectEnabled)
-            return;
-
-        if (_bulkConnectRunning || _guildActionRunning || _disconnectAllRunning ||
-            _accounts.Any(account => account.IsConnecting))
-        {
-            // Connecting the offline accounts must not interleave with
-            // another account operation. The menu item is disabled meanwhile;
-            // this only catches a click that got through just before.
-            AddLog(Localizer.Instance["AutoConnectBusy"], "warn");
-            UpdateAutoConnectMenu();
-            return;
-        }
-
-        try
-        {
-            EnsureBridge();
-        }
-        catch (Exception ex)
-        {
-            UpdateAutoConnectMenu();
-            AddLog(Localizer.Instance.Format("TextStartSharedBackend", ex.Message), "error");
-            return;
-        }
-
-        _autoConnectEnabled = true;
-        UpdateAutoConnectMenu();
-        AddLog(Localizer.Instance["AutoConnectOn"], "success");
-
-        // Accounts that were never connected in this run are not known to
-        // the backend yet: connect them here, paced like Connect All. The
-        // switch itself then reaches every account the backend knows.
-        var pending = _accounts.Where(account => !account.IsConnected && !account.IsConnecting).ToArray();
-        _bulkConnectRunning = true;
-        AccountCards.IsEnabled = false;
-        RefreshUi();
-        try
-        {
-            // Paced like Connect All: a few accounts at a time.
-            await ConnectPacing.RunAsync(pending, account =>
-            {
-                var customServerHost = account.UseCustomServer && !string.IsNullOrWhiteSpace(account.CustomServerHost)
-                    ? account.CustomServerHost
-                    : null;
-                return ConnectAccountAsync(account, customServerHost);
-            }, cancelled: () => !_autoConnectEnabled || _windowClosed);
-
-            if (_autoConnectEnabled && !_windowClosed)
-                TrySendToBackend(null, new { action = "auto_connect_set", enabled = true });
-        }
-        finally
-        {
-            _bulkConnectRunning = false;
-            AccountCards.IsEnabled = true;
-            RefreshUi();
-        }
-    }
-
-    private void AutoConnectOff_Click(object? sender, RoutedEventArgs e)
-    {
-        if (!_autoConnectEnabled)
-            return;
-
-        _autoConnectEnabled = false;
-        UpdateAutoConnectMenu();
-        if (_bridge is { IsRunning: true })
-            TrySendToBackend(null, new { action = "auto_connect_set", enabled = false });
-        AddLog(Localizer.Instance["AutoConnectOff"]);
     }
 
     private void EnableAllianceHelpForConnectedAccounts()
@@ -2728,16 +2709,6 @@ public partial class MainWindow : Window
                             GetNumber(message, "skipped_accounts"),
                             GetNumber(message, "failed_accounts")));
                     }
-                    return;
-                }
-                if (type == "auto_connect_state")
-                {
-                    // The backend owns the switch: the menu shows what it says.
-                    _autoConnectEnabled =
-                        message.TryGetProperty("enabled", out var autoConnectEnabled) &&
-                        autoConnectEnabled.ValueKind == JsonValueKind.True;
-                    UpdateAutoConnectMenu();
-                    RefreshUi();
                     return;
                 }
                 if (type == "error")
@@ -3961,6 +3932,7 @@ public partial class MainWindow : Window
         {
             ApplyLanguage(Localizer.Instance.Language);
             UpdateAccountCards();
+            _ = StartAutoReconnectAccountsAsync();
         }, DispatcherPriority.Loaded);
     }
 

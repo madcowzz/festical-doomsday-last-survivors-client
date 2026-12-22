@@ -43,6 +43,9 @@ public sealed class AccountSession : INotifyPropertyChanged
     private string _allianceHelpMode = "human";
     private bool _bountyAutoEnabled;
     private bool _refineryAutoEnabled;
+    private bool _autoReconnectEnabled;
+    private int _autoReconnectTimeoutSeconds = 10;
+    private int _autoReconnectRetries = 5;
     private string _customName = string.Empty;
     private string _accountId = string.Empty;
     private bool _playerKnown;
@@ -117,6 +120,14 @@ public sealed class AccountSession : INotifyPropertyChanged
                                  bountyAuto.ValueKind == System.Text.Json.JsonValueKind.True;
             _refineryAutoEnabled = document.RootElement.TryGetProperty("refinery_auto_enabled", out var refineryAuto) &&
                                    refineryAuto.ValueKind == System.Text.Json.JsonValueKind.True;
+            _autoReconnectEnabled = document.RootElement.TryGetProperty("auto_reconnect_enabled", out var autoReconnect) &&
+                                    autoReconnect.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (document.RootElement.TryGetProperty("auto_reconnect_timeout_seconds", out var timeout) &&
+                timeout.ValueKind == System.Text.Json.JsonValueKind.Number && timeout.TryGetInt32(out var timeoutValue))
+                _autoReconnectTimeoutSeconds = Math.Clamp(timeoutValue, 1, 300);
+            if (document.RootElement.TryGetProperty("auto_reconnect_retries", out var retries) &&
+                retries.ValueKind == System.Text.Json.JsonValueKind.Number && retries.TryGetInt32(out var retryValue))
+                _autoReconnectRetries = Math.Clamp(retryValue, 1, 20);
         }
         catch
         {
@@ -319,6 +330,38 @@ public sealed class AccountSession : INotifyPropertyChanged
         }
     }
 
+    public bool AutoReconnectEnabled
+    {
+        get => _autoReconnectEnabled;
+        set
+        {
+            if (Set(ref _autoReconnectEnabled, value))
+                PersistPerAccountAutomation();
+        }
+    }
+
+    public int AutoReconnectTimeoutSeconds
+    {
+        get => _autoReconnectTimeoutSeconds;
+        set
+        {
+            var next = Math.Clamp(value, 1, 300);
+            if (Set(ref _autoReconnectTimeoutSeconds, next))
+                PersistPerAccountAutomation();
+        }
+    }
+
+    public int AutoReconnectRetries
+    {
+        get => _autoReconnectRetries;
+        set
+        {
+            var next = Math.Clamp(value, 1, 20);
+            if (Set(ref _autoReconnectRetries, next))
+                PersistPerAccountAutomation();
+        }
+    }
+
     public void PersistPerAccountAutomation()
     {
         try
@@ -329,6 +372,9 @@ public sealed class AccountSession : INotifyPropertyChanged
             root["alliance_help_mode"] = AllianceHelpMode;
             root["bounty_auto_enabled"] = BountyAutoEnabled;
             root["refinery_auto_enabled"] = RefineryAutoEnabled;
+            root["auto_reconnect_enabled"] = AutoReconnectEnabled;
+            root["auto_reconnect_timeout_seconds"] = AutoReconnectTimeoutSeconds;
+            root["auto_reconnect_retries"] = AutoReconnectRetries;
             File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                 new System.Text.UTF8Encoding(false));
         }

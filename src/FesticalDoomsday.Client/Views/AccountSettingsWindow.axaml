@@ -82,6 +82,21 @@
                                    TextTrimming="CharacterEllipsis" />
                         <ToggleSwitch x:Name="CustomServerSwitch" Grid.Column="1" OnContent="" OffContent="" />
                     </Grid>
+
+                    <Border Height="1" Background="{StaticResource AccentRuleBrush}" />
+
+                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                        <TextBlock Text="{loc:Loc Key=AutoReconnect}" VerticalAlignment="Center" />
+                        <ToggleSwitch x:Name="AutoReconnectSwitch" Grid.Column="1" OnContent="" OffContent="" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,140" Margin="0,2">
+                        <TextBlock Text="{loc:Loc Key=ReconnectTimeout}" VerticalAlignment="Center" />
+                        <TextBox x:Name="ReconnectTimeoutBox" Grid.Column="1" HorizontalContentAlignment="Right" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,140" Margin="0,2">
+                        <TextBlock Text="{loc:Loc Key=ReconnectRetries}" VerticalAlignment="Center" />
+                        <TextBox x:Name="ReconnectRetriesBox" Grid.Column="1" HorizontalContentAlignment="Right" />
+                    </Grid>
                 </StackPanel>
             </Border>
 

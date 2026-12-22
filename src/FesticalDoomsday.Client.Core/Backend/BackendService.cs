@@ -19,6 +19,8 @@ internal sealed class BackendCommand
     public string? CapturePath { get; init; }
     public string? CustomServerHost { get; init; }
     public bool? Enabled { get; init; }
+    public int? TimeoutSeconds { get; init; }
+    public int? Retries { get; init; }
     public string? Mode { get; init; }
     /// <summary>GrowUP target: also run the Research Lab queue.</summary>
     public bool? Research { get; init; }
@@ -78,6 +80,14 @@ internal sealed class BackendCommand
                 Enabled = root.TryGetProperty("enabled", out var enabled) &&
                          enabled.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? enabled.GetBoolean()
+                    : null,
+                TimeoutSeconds = root.TryGetProperty("timeout_seconds", out var timeout) &&
+                                 timeout.ValueKind == JsonValueKind.Number && timeout.TryGetInt32(out var timeoutValue)
+                    ? timeoutValue
+                    : null,
+                Retries = root.TryGetProperty("retries", out var retries) &&
+                          retries.ValueKind == JsonValueKind.Number && retries.TryGetInt32(out var retryValue)
+                    ? retryValue
                     : null,
                 Mode = GetString(root, "mode"),
                 Research = root.TryGetProperty("research", out var research) &&
@@ -247,12 +257,6 @@ public sealed class BackendService : IDisposable
     private readonly ManualResetEventSlim _allianceTechWake = new(false);
 
     // ---- fleet Auto Connect ------------------------------------------------
-    // Off by default, and never persisted: every run starts with it off.
-    // While it is on, an account that goes offline for any reason — the
-    // server dropped it, the user disconnected it, a connect that failed —
-    // is connected again right away by its own command thread.
-    private volatile bool _autoConnectEnabled;
-
     // ---- fleet connect queue ----------------------------------------------
     // Every login of the whole client - Connect All, Auto Connect, a card
     // button, the farm's reconnect cycle - passes one gate with a handful of
@@ -471,7 +475,11 @@ public sealed class BackendService : IDisposable
                     continue;
                 }
 
-                SetAutoConnectEnabled(command.Enabled.Value);
+                Emit("log", null, new JsonObject
+                {
+                    ["level"] = "info",
+                    ["message"] = "Global Auto Connect is removed; configure Auto Reconnect in each account's settings."
+                });
                 continue;
             }
 
@@ -540,7 +548,7 @@ public sealed class BackendService : IDisposable
             }, _connectGate);
             // An account that first shows up while Auto Connect is on must
             // follow the switch like the accounts that were already known.
-            account.SetAutoConnect(_autoConnectEnabled);
+            account.ConfigureAutoReconnect(accountId);
             _accounts[accountId] = account;
             return account;
         }
@@ -1000,32 +1008,6 @@ public sealed class BackendService : IDisposable
     }
 
     // ---- fleet Auto Connect ------------------------------------------------
-
-    private void SetAutoConnectEnabled(bool enabled)
-    {
-        _autoConnectEnabled = enabled;
-
-        List<Account> accounts;
-        lock (_accountsLock)
-            accounts = _accounts.Values.ToList();
-        foreach (var account in accounts)
-        {
-            account.SetAutoConnect(enabled);
-            // Turning it on brings every account that is offline right now
-            // back online; from here on each disconnect schedules its own.
-            if (enabled)
-                account.ScheduleAutoConnect();
-        }
-
-        Emit("auto_connect_state", null, new JsonObject { ["enabled"] = enabled });
-        Emit("log", null, new JsonObject
-        {
-            ["level"] = "info",
-            ["message"] = enabled
-                ? "Auto Connect enabled: every account that goes offline, for any reason, is connected again right away."
-                : "Auto Connect disabled."
-        });
-    }
 
     /// <summary>
     /// The wait before the next Auto Connect attempt after
@@ -1703,6 +1685,8 @@ public sealed class BackendService : IDisposable
         // retry queued by an abandoned chain (turned off in the meantime)
         // from one that still belongs to the current chain.
         private volatile bool _autoConnect;
+        private int _autoReconnectTimeoutSeconds = 10;
+        private int _autoReconnectRetries = 5;
         private int _autoConnectQueued;
         private int _autoConnectGeneration;
         private int _autoConnectFailures;
@@ -2028,6 +2012,7 @@ public sealed class BackendService : IDisposable
                 case "connect":
                     // A manual connect supersedes any pending auto cycle.
                     CancelFarmAutoCycle();
+                    ConfigureAutoReconnect(command.CapturePath ?? Id);
                     try
                     {
                         Connect(command.CapturePath ?? string.Empty, command.CustomServerHost);
@@ -2041,13 +2026,16 @@ public sealed class BackendService : IDisposable
                     }
                     break;
                 case "disconnect":
-                    // A manual disconnect cancels any pending auto-reconnect:
-                    // the account must stay offline until the user connects it.
+                    // A manual disconnect cancels every reconnect chain.
                     CancelFarmAutoCycle();
                     Disconnect();
-                    // ...unless Auto Connect is on: then no disconnect,
-                    // not even this one, leaves the account offline.
-                    ScheduleAutoConnect();
+                    SetAutoConnect(false);
+                    break;
+                case "configure_auto_reconnect":
+                    ConfigureAutoReconnect(command.CapturePath ?? Id,
+                        command.Enabled,
+                        command.TimeoutSeconds,
+                        command.Retries);
                     break;
                 case "auto_connect":
                     HandleAutoConnect(command.AutoConnectGeneration);
@@ -15699,7 +15687,36 @@ public sealed class BackendService : IDisposable
 
         // ---- Auto Connect ----------------------------------------------------
 
-        /// <summary>Follow the fleet Auto Connect switch.</summary>
+        public void ConfigureAutoReconnect(string capturePath,
+            bool? enabled = null, int? timeoutSeconds = null, int? retries = null)
+        {
+            if (enabled is null || timeoutSeconds is null || retries is null)
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(File.ReadAllText(capturePath));
+                    var root = document.RootElement;
+                    enabled ??= root.TryGetProperty("auto_reconnect_enabled", out var enabledElement) &&
+                                enabledElement.ValueKind == JsonValueKind.True;
+                    if (root.TryGetProperty("auto_reconnect_timeout_seconds", out var timeoutElement) &&
+                        timeoutElement.ValueKind == JsonValueKind.Number && timeoutElement.TryGetInt32(out var timeoutValue))
+                        timeoutSeconds ??= timeoutValue;
+                    if (root.TryGetProperty("auto_reconnect_retries", out var retriesElement) &&
+                        retriesElement.ValueKind == JsonValueKind.Number && retriesElement.TryGetInt32(out var retriesValue))
+                        retries ??= retriesValue;
+                }
+                catch
+                {
+                    enabled ??= false;
+                }
+            }
+
+            Volatile.Write(ref _autoReconnectTimeoutSeconds, Math.Clamp(timeoutSeconds ?? 10, 1, 300));
+            Volatile.Write(ref _autoReconnectRetries, Math.Clamp(retries ?? 5, 1, 20));
+            SetAutoConnect(enabled == true);
+        }
+
+        /// <summary>Follow the per-account Auto Reconnect switch.</summary>
         public void SetAutoConnect(bool enabled)
         {
             _autoConnect = enabled;
@@ -15783,7 +15800,20 @@ public sealed class BackendService : IDisposable
                 // session) usually clears up by itself or with a new login.
                 var loginRejected = exception is LoginSessionRejectedException;
                 failures = Interlocked.Increment(ref _autoConnectFailures);
-                var delay = JitteredAutoConnectRetryDelay(failures, loginRejected);
+                var retryLimit = Volatile.Read(ref _autoReconnectRetries);
+                if (failures >= retryLimit)
+                {
+                    Volatile.Write(ref _autoConnectQueued, 0);
+                    SetAutoConnect(false);
+                    _emit("connection", Id, new JsonObject
+                    {
+                        ["connected"] = false,
+                        ["login_required"] = loginRejected,
+                        ["message"] = $"Auto Reconnect stopped after {failures} failed attempts ({exception.Message})."
+                    });
+                    return;
+                }
+                var delay = TimeSpan.FromSeconds(Volatile.Read(ref _autoReconnectTimeoutSeconds));
                 _emit("connection", Id, new JsonObject
                 {
                     ["connected"] = false,

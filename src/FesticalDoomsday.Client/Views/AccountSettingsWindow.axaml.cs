@@ -2,13 +2,15 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using System.Globalization;
 using FesticalDoomsday.Client.Models;
 using FesticalDoomsday.Client.Services;
 
 namespace FesticalDoomsday.Client.Views;
 
 public sealed record AccountSettingsResult(string CustomName, string HelpMode, bool AutoFarm,
-    bool Bounty, bool Refinery, bool CustomServer);
+    bool Bounty, bool Refinery, bool CustomServer, bool AutoReconnect,
+    int AutoReconnectTimeoutSeconds, int AutoReconnectRetries);
 
 public partial class AccountSettingsWindow : Window
 {
@@ -34,6 +36,9 @@ public partial class AccountSettingsWindow : Window
         BountySwitch.IsChecked = account.BountyAutoEnabled;
         RefinerySwitch.IsChecked = account.RefineryAutoEnabled;
         CustomServerSwitch.IsChecked = account.UseCustomServer;
+        AutoReconnectSwitch.IsChecked = account.AutoReconnectEnabled;
+        ReconnectTimeoutBox.Text = account.AutoReconnectTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+        ReconnectRetriesBox.Text = account.AutoReconnectRetries.ToString(CultureInfo.InvariantCulture);
         CustomServerLabelText.Text = string.IsNullOrWhiteSpace(account.CustomServerHost)
             ? Localizer.Instance["CustomServerLabelShort"]
             : $"{Localizer.Instance["CustomServerLabelShort"]} · {account.CustomServerHost}";
@@ -61,13 +66,25 @@ public partial class AccountSettingsWindow : Window
             : InstantModeButton.IsChecked == true ? "instant"
             : "disabled";
 
+        var timeout = int.TryParse(ReconnectTimeoutBox.Text, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out var parsedTimeout)
+            ? Math.Clamp(parsedTimeout, 1, 300)
+            : 10;
+        var retries = int.TryParse(ReconnectRetriesBox.Text, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out var parsedRetries)
+            ? Math.Clamp(parsedRetries, 1, 20)
+            : 5;
+
         Result = new AccountSettingsResult(
             CustomNameTextBox.Text?.Trim() ?? string.Empty,
             helpMode,
             AutoFarmSwitch.IsChecked == true,
             BountySwitch.IsChecked == true,
             RefinerySwitch.IsChecked == true,
-            CustomServerSwitch.IsChecked == true);
+            CustomServerSwitch.IsChecked == true,
+            AutoReconnectSwitch.IsChecked == true,
+            timeout,
+            retries);
         Close(Result);
     }
 
