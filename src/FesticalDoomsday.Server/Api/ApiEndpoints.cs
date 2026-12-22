@@ -254,6 +254,33 @@ public static class ApiEndpoints
             .WithTags("Accounts")
             .WithSummary("Connects one account through the shared backend.");
 
+        api.MapPost("/accounts/reconnect", (ReconnectRequest request, BackendHost backend) =>
+            {
+                if (!TryRequireAccount(request.Account, out var account, out var error))
+                    return error;
+                if (request.Enabled is null)
+                    return ApiResults.ValidationError("enabled is required.");
+
+                var timeoutSeconds = request.TimeoutSeconds is { } timeout
+                    ? Math.Clamp(timeout, 1, 300)
+                    : 10;
+                var retries = request.Retries is { } retryCount
+                    ? Math.Clamp(retryCount, 1, 20)
+                    : 5;
+
+                return SendCommand(backend, "configure_auto_reconnect", new
+                {
+                    action = "configure_auto_reconnect",
+                    account,
+                    enabled = request.Enabled.Value,
+                    timeout_seconds = timeoutSeconds,
+                    retries
+                });
+            })
+            .WithName("ConfigureAccountReconnect")
+            .WithTags("Accounts")
+            .WithSummary("Configures and persists per-account Auto Reconnect settings.");
+
         api.MapPost("/accounts/disconnect", (AccountRequest request, BackendHost backend) =>
                 SendAccountCommand(request.Account, "disconnect", backend))
             .WithName("DisconnectAccount")

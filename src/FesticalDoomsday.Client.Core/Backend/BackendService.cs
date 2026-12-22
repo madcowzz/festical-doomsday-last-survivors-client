@@ -15699,11 +15699,11 @@ public sealed class BackendService : IDisposable
                     enabled ??= root.TryGetProperty("auto_reconnect_enabled", out var enabledElement) &&
                                 enabledElement.ValueKind == JsonValueKind.True;
                     if (root.TryGetProperty("auto_reconnect_timeout_seconds", out var timeoutElement) &&
-                        timeoutElement.ValueKind == JsonValueKind.Number && timeoutElement.TryGetInt32(out var timeoutValue))
-                        timeoutSeconds ??= timeoutValue;
+                        timeoutElement.ValueKind == JsonValueKind.Number && timeoutElement.TryGetInt32(out var storedTimeoutValue))
+                        timeoutSeconds ??= storedTimeoutValue;
                     if (root.TryGetProperty("auto_reconnect_retries", out var retriesElement) &&
-                        retriesElement.ValueKind == JsonValueKind.Number && retriesElement.TryGetInt32(out var retriesValue))
-                        retries ??= retriesValue;
+                        retriesElement.ValueKind == JsonValueKind.Number && retriesElement.TryGetInt32(out var storedRetriesValue))
+                        retries ??= storedRetriesValue;
                 }
                 catch
                 {
@@ -15711,8 +15711,29 @@ public sealed class BackendService : IDisposable
                 }
             }
 
-            Volatile.Write(ref _autoReconnectTimeoutSeconds, Math.Clamp(timeoutSeconds ?? 10, 1, 300));
-            Volatile.Write(ref _autoReconnectRetries, Math.Clamp(retries ?? 5, 1, 20));
+            var timeoutValue = Math.Clamp(timeoutSeconds ?? 10, 1, 300);
+            var retryValue = Math.Clamp(retries ?? 5, 1, 20);
+            Volatile.Write(ref _autoReconnectTimeoutSeconds, timeoutValue);
+            Volatile.Write(ref _autoReconnectRetries, retryValue);
+
+            try
+            {
+                var root = JsonNode.Parse(File.ReadAllText(capturePath)) as JsonObject;
+                if (root is not null)
+                {
+                    root["auto_reconnect_enabled"] = enabled == true;
+                    root["auto_reconnect_timeout_seconds"] = timeoutValue;
+                    root["auto_reconnect_retries"] = retryValue;
+                    File.WriteAllText(capturePath,
+                        root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+                        new System.Text.UTF8Encoding(false));
+                }
+            }
+            catch
+            {
+                // Runtime policy remains valid if the account JSON is temporarily unavailable.
+            }
+
             SetAutoConnect(enabled == true);
         }
 

@@ -349,6 +349,7 @@ public sealed class ServerApiTests
     [InlineData("/api/v1/accounts/farm/march/recall", "{\"account\":\"a.json\",\"marchIndex\":42}", "farm_recall_march")]
     [InlineData("/api/v1/accounts/farm/marches/recall-all", "{\"account\":\"a.json\"}", "farm_recall_all")]
     [InlineData("/api/v1/accounts/farm/resume", "{\"account\":\"a.json\",\"subType\":1}", "farm_resume")]
+    [InlineData("/api/v1/accounts/reconnect", "{\"account\":\"a.json\",\"enabled\":true,\"timeoutSeconds\":30,\"retries\":8}", "configure_auto_reconnect")]
     [InlineData("/api/v1/accounts/bounty/auto", "{\"account\":\"a.json\",\"enabled\":true}", "bounty_auto")]
     [InlineData("/api/v1/accounts/bounty/spin", "{\"account\":\"a.json\",\"enabled\":true}", "bounty_spin")]
     [InlineData("/api/v1/accounts/refinery/start", "{\"account\":\"a.json\",\"mode\":\"plant=1\"}", "refinery_start")]
@@ -399,7 +400,8 @@ public sealed class ServerApiTests
             ("/api/v1/accounts/growup/start", "{\"account\":\"a.json\"}"),
             ("/api/v1/accounts/farm/plan", "{\"account\":\"a.json\",\"plan\":[]}"),
             ("/api/v1/accounts/farm/march/recall", "{\"account\":\"a.json\",\"marchIndex\":0}"),
-            ("/api/v1/automation/auto-connect", "{}"),
+            ("/api/v1/accounts/reconnect", "{\"account\":\"a.json\"}"),
+        ("/api/v1/automation/auto-connect", "{}"),
             ("/api/v1/accounts/items/use", "{\"account\":\"a.json\",\"itemId\":0,\"count\":0}")
         };
 
