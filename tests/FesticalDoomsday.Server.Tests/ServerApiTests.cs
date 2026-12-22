@@ -264,6 +264,64 @@ public sealed class ServerApiTests
         Directory.Delete(directory, recursive: true);
     }
 
+    [Fact]
+    public async Task GetActiveFarmMarches_ReturnsNormalizedSnapshot()
+    {
+        var directory = TempDirectory();
+        var backend = new FakeBackendSession();
+        var store = new AccountStore(Path.Combine(directory, "accounts.json"));
+        await using var server = await StartServerAsync(backend, store);
+        using var client = new HttpClient { BaseAddress = new Uri(server.BaseAddress) };
+
+        backend.Emit(new
+        {
+            type = "farm_state",
+            account = "a.json",
+            data = new
+            {
+                enabled = true,
+                developer_mode = false,
+                marches = new[]
+                {
+                    new
+                    {
+                        march_index = 42UL,
+                        march_entity_id = 1001UL,
+                        state = "gathering",
+                        target_type = 5,
+                        target_id = 900UL,
+                        resource_type = 1,
+                        resource_level = 7,
+                        remaining_resource = 2500UL,
+                        x = 100L,
+                        y = 200L,
+                        status = 0,
+                        start_utc = (string?)null,
+                        end_utc = (string?)null,
+                        eta_seconds = 300,
+                        hero1 = 11,
+                        hero2 = 12,
+                        troops = new[] { new { troop_id = 300, count = 500UL } }
+                    }
+                }
+            }
+        });
+
+        var response = await client.GetAsync("/api/v1/accounts/farm/marches?account=a.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        Assert.Equal("a.json", root.GetProperty("account").GetString());
+        Assert.Equal(1, root.GetProperty("marchCount").GetInt32());
+        var march = root.GetProperty("marches")[0];
+        Assert.Equal(42UL, march.GetProperty("marchIndex").GetUInt64());
+        Assert.Equal("gathering", march.GetProperty("state").GetString());
+        Assert.Equal(300, march.GetProperty("etaSeconds").GetInt32());
+        Assert.True(march.TryGetProperty("progressPermille", out _));
+
+        Directory.Delete(directory, recursive: true);
+    }
+
     [Theory]
     [InlineData("/api/v1/accounts/connect", "{\"account\":\"a.json\"}", "connect")]
     [InlineData("/api/v1/accounts/disconnect", "{\"account\":\"a.json\"}", "disconnect")]
@@ -288,6 +346,8 @@ public sealed class ServerApiTests
     [InlineData("/api/v1/accounts/farm/plan", "{\"account\":\"a.json\",\"plan\":{\"enabled\":false,\"slotLimit\":5,\"slots\":[]}}", "farm_plan")]
     [InlineData("/api/v1/accounts/farm/state", "{\"account\":\"a.json\"}", "farm_state")]
     [InlineData("/api/v1/accounts/farm/recall", "{\"account\":\"a.json\",\"subType\":0}", "farm_recall")]
+    [InlineData("/api/v1/accounts/farm/march/recall", "{\"account\":\"a.json\",\"marchIndex\":42}", "farm_recall_march")]
+    [InlineData("/api/v1/accounts/farm/marches/recall-all", "{\"account\":\"a.json\"}", "farm_recall_all")]
     [InlineData("/api/v1/accounts/farm/resume", "{\"account\":\"a.json\",\"subType\":1}", "farm_resume")]
     [InlineData("/api/v1/accounts/bounty/auto", "{\"account\":\"a.json\",\"enabled\":true}", "bounty_auto")]
     [InlineData("/api/v1/accounts/bounty/spin", "{\"account\":\"a.json\",\"enabled\":true}", "bounty_spin")]
@@ -338,6 +398,7 @@ public sealed class ServerApiTests
             ("/api/v1/accounts/alliance/help-mode", "{\"account\":\"a.json\",\"mode\":\"warp\"}"),
             ("/api/v1/accounts/growup/start", "{\"account\":\"a.json\"}"),
             ("/api/v1/accounts/farm/plan", "{\"account\":\"a.json\",\"plan\":[]}"),
+            ("/api/v1/accounts/farm/march/recall", "{\"account\":\"a.json\",\"marchIndex\":0}"),
             ("/api/v1/automation/auto-connect", "{}"),
             ("/api/v1/accounts/items/use", "{\"account\":\"a.json\",\"itemId\":0,\"count\":0}")
         };

@@ -84,6 +84,12 @@ public sealed class FarmSlotRequest
     public uint? SubType { get; init; }
 }
 
+public sealed class FarmMarchRecallRequest
+{
+    public string? Account { get; init; }
+    public ulong? MarchIndex { get; init; }
+}
+
 public sealed class TransportCapacityRequest
 {
     public string? Account { get; init; }

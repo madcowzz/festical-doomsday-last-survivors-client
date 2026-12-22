@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FesticalDoomsday.Client.Backend;
 using FesticalDoomsday.Client.Models;
 using FesticalDoomsday.Client.Services;
@@ -483,6 +484,55 @@ public static class ApiEndpoints
             .WithTags("Auto Farm")
             .WithSummary("Requests the Auto Farm state and roster of one account.");
 
+        api.MapGet("/accounts/farm/marches", async (string? account, BackendHost backend) =>
+            {
+                if (!TryRequireAccount(account, out var accountId, out var error))
+                    return error;
+
+                var snapshot = await backend.RequestFarmStateAsync(accountId, TimeSpan.FromSeconds(3));
+                snapshot ??= backend.GetFarmState(accountId);
+                if (snapshot is null)
+                    return ApiResults.Error(504, "farm_state_timeout", "No Auto Farm state was received from the backend.");
+
+                return Results.Json(BuildFarmMarchesResponse(accountId, snapshot.Value));
+            })
+            .WithName("GetActiveFarmMarches")
+            .WithTags("Auto Farm")
+            .WithSummary("Returns the active and returning marches consumed by the farm-status view.");
+
+        api.MapPost("/accounts/farm/march/recall", (FarmMarchRecallRequest request, BackendHost backend) =>
+            {
+                if (!TryRequireAccount(request.Account, out var account, out var error))
+                    return error;
+                if (request.MarchIndex is null or 0)
+                    return ApiResults.ValidationError("marchIndex is required and must be greater than zero.");
+
+                return SendCommand(backend, "farm_recall_march", new
+                {
+                    action = "farm_recall_march",
+                    account,
+                    sub_type = request.MarchIndex.Value
+                });
+            })
+            .WithName("RecallFarmMarchByIndex")
+            .WithTags("Auto Farm")
+            .WithSummary("Recalls one active march by its authoritative MarchIndex.");
+
+        api.MapPost("/accounts/farm/marches/recall-all", (AccountRequest request, BackendHost backend) =>
+            {
+                if (!TryRequireAccount(request.Account, out var account, out var error))
+                    return error;
+
+                return SendCommand(backend, "farm_recall_all", new
+                {
+                    action = "farm_recall_all",
+                    account
+                });
+            })
+            .WithName("RecallAllFarmMarches")
+            .WithTags("Auto Farm")
+            .WithSummary("Recalls all authoritative active Auto Farm marches.");
+
         api.MapPost("/accounts/farm/recall", (FarmSlotRequest request, BackendHost backend) =>
             {
                 if (!TryRequireAccount(request.Account, out var account, out var error))
@@ -724,6 +774,125 @@ public static class ApiEndpoints
     }
 
     // ---- helpers ------------------------------------------------------------
+
+    private static JsonObject BuildFarmMarchesResponse(string account, JsonElement snapshot)
+    {
+        var marches = new JsonArray();
+        if (snapshot.TryGetProperty("marches", out var sourceMarches) &&
+            sourceMarches.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var march in sourceMarches.EnumerateArray())
+            {
+                var startUtc = ReadNullableString(march, "start_utc");
+                var endUtc = ReadNullableString(march, "end_utc");
+                var progressPermille = CalculateProgressPermille(startUtc, endUtc,
+                    ReadNullableUInt(march, "eta_seconds") is { } eta && eta == 0 ? 1000 : null);
+
+                var troops = new JsonArray();
+                if (march.TryGetProperty("troops", out var sourceTroops) &&
+                    sourceTroops.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var troop in sourceTroops.EnumerateArray())
+                    {
+                        troops.Add(new JsonObject
+                        {
+                            ["troopId"] = ReadNullableUInt(troop, "troop_id") ?? 0,
+                            ["count"] = JsonValue.Create(ReadNullableULong(troop, "count") ?? 0)
+                        });
+                    }
+                }
+
+                marches.Add(new JsonObject
+                {
+                    ["marchIndex"] = JsonValue.Create(ReadNullableULong(march, "march_index") ?? 0),
+                    ["marchEntityId"] = JsonValue.Create(ReadNullableULong(march, "march_entity_id") ?? 0),
+                    ["state"] = ReadNullableString(march, "state") ?? string.Empty,
+                    ["targetType"] = ReadNullableUInt(march, "target_type") ?? 0,
+                    ["targetId"] = JsonValue.Create(ReadNullableULong(march, "target_id") ?? 0),
+                    ["resourceType"] = ReadNullableUInt(march, "resource_type") ?? 0,
+                    ["resourceLevel"] = ReadNullableUInt(march, "resource_level") ?? 0,
+                    ["remainingResource"] = JsonValue.Create(ReadNullableULong(march, "remaining_resource") ?? 0),
+                    ["x"] = ReadNullableLong(march, "x"),
+                    ["y"] = ReadNullableLong(march, "y"),
+                    ["status"] = ReadNullableUInt(march, "status") ?? 0,
+                    ["startUtc"] = startUtc,
+                    ["endUtc"] = endUtc,
+                    ["etaSeconds"] = JsonValue.Create(ReadNullableUInt(march, "eta_seconds") ?? 0),
+                    ["progressPermille"] = progressPermille,
+                    ["hero1"] = JsonValue.Create(ReadNullableUInt(march, "hero1") ?? 0),
+                    ["hero2"] = JsonValue.Create(ReadNullableUInt(march, "hero2") ?? 0),
+                    ["hero1Level"] = ReadNullableUInt(march, "hero1_level") ?? 0,
+                    ["hero2Level"] = ReadNullableUInt(march, "hero2_level") ?? 0,
+                    ["hero1IsAwaken"] = ReadNullableBool(march, "hero1_is_awaken") ?? false,
+                    ["hero2IsAwaken"] = ReadNullableBool(march, "hero2_is_awaken") ?? false,
+                    ["hero1SkinId"] = JsonValue.Create(ReadNullableULong(march, "hero1_skin_id") ?? 0),
+                    ["hero2SkinId"] = JsonValue.Create(ReadNullableULong(march, "hero2_skin_id") ?? 0),
+                    ["troops"] = troops
+                });
+            }
+        }
+
+        return new JsonObject
+        {
+            ["account"] = account,
+            ["enabled"] = ReadNullableBool(snapshot, "enabled") ?? false,
+            ["developerMode"] = ReadNullableBool(snapshot, "developer_mode") ?? false,
+            ["marchCount"] = marches.Count,
+            ["marches"] = marches
+        };
+    }
+
+    private static int CalculateProgressPermille(string? startUtc, string? endUtc, int? etaState)
+    {
+        if (etaState is 1000)
+            return 1000;
+        if (!DateTimeOffset.TryParse(startUtc, out var start) ||
+            !DateTimeOffset.TryParse(endUtc, out var end) || end <= start)
+            return 0;
+
+        var now = DateTimeOffset.UtcNow;
+        if (now <= start)
+            return 0;
+        if (now >= end)
+            return 1000;
+        return (int)Math.Clamp((now - start).Ticks * 1000 / (end - start).Ticks, 0, 1000);
+    }
+
+    private static string? ReadNullableString(JsonElement source, string property)
+    {
+        return source.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+    }
+
+    private static bool? ReadNullableBool(JsonElement source, string property)
+    {
+        return source.TryGetProperty(property, out var value) &&
+               value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
+    }
+
+    private static uint? ReadNullableUInt(JsonElement source, string property)
+    {
+        return source.TryGetProperty(property, out var value) && value.TryGetUInt32(out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static ulong? ReadNullableULong(JsonElement source, string property)
+    {
+        return source.TryGetProperty(property, out var value) && value.TryGetUInt64(out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static long? ReadNullableLong(JsonElement source, string property)
+    {
+        return source.TryGetProperty(property, out var value) && value.TryGetInt64(out var parsed)
+            ? parsed
+            : null;
+    }
 
     private static IResult SendToggle(string action, ToggleRequest request, BackendHost backend)
     {
