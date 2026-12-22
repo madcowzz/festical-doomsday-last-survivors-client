@@ -9949,20 +9949,6 @@ public sealed class BackendService : IDisposable
                 if (regionId == 0 || !_farmHasCastlePosition)
                     return;
                 var now = DateTime.UtcNow;
-                if (_farmTargets.IsCoolingDown(slot.Index, now))
-                {
-                    if (ShouldReportFarmIssue(slot.Index))
-                    {
-                        var retryText = _farmTargets.RetryAtUtc(slot.Index) is { } retryAt
-                            ? retryAt.ToLocalTime().ToString("HH:mm:ss")
-                            : "?";
-                        EmitAutoFarmStatus("blocked", slot,
-                            detail: _farmTargets.CooldownKind(slot.Index) == FarmCooldownKind.WalkHome
-                                ? $"Slot is waiting for its march to walk home; retrying at {retryText}."
-                                : $"Slot is backing off after a server rejection; retrying at {retryText}.");
-                    }
-                    return;
-                }
 
                 // The human simulator: after a march returns, the next dispatch
                 // waits a random 5–30 s so the account's rhythm looks like a
@@ -9975,48 +9961,6 @@ public sealed class BackendService : IDisposable
                         EmitAutoFarmStatus("human_wait", slot,
                             detail: $"next dispatch ≈ {humanDispatchAt.ToLocalTime():HH:mm:ss}");
                     return;
-                }
-
-                // The previous march is still out (no home evidence yet): the
-                // hero and troops are busy no matter what the node sync or
-                // the walk-home timer says, so asking again only earns a
-                // 5017/5043 rejection. The home stop (or the collect report)
-                // releases the slot immediately; BusyUntilUtc is the fallback
-                // bound that only fires when that evidence was missed.
-                if (_farmMarchBusy.TryGetValue(slot.Index, out var busyMarch))
-                {
-                    if (now < busyMarch.BusyUntilUtc)
-                    {
-                        if (ShouldReportFarmIssue(slot.Index))
-                            EmitAutoFarmStatus("waiting_march_home", slot,
-                                detail: $"The previous march is still out; the next dispatch waits until it is home (at the latest {busyMarch.BusyUntilUtc.ToLocalTime():HH:mm:ss}).");
-                        return;
-                    }
-
-                    _farmMarchBusy.Remove(slot.Index);
-                    Log($"Auto Farm slot {slot.Index + 1}: the previous march's busy-until bound passed " +
-                        "without home evidence; releasing the slot.", "debug");
-                }
-
-                // Server march-queue gate: the plan's SlotLimit is the
-                // castle/VIP queue the server enforces. Count every slot the
-                // server still holds a march for (busy gate or live target);
-                // dispatching into a full queue only earns a rejection. The
-                // MarchRemoveNotice (0x2794) releases entries the moment the
-                // server frees the slot, so this gate tracks the server
-                // rather than the walk-home estimate.
-                var queueLimit = _farmPlan?.SlotLimit ?? 0;
-                if (queueLimit > 0)
-                {
-                    var occupiedSlots = new HashSet<int>(_farmMarchBusy.Keys);
-                    occupiedSlots.UnionWith(_farmTargets.Targets.Select(active => active.Slot.Index));
-                    if (occupiedSlots.Count >= queueLimit && !occupiedSlots.Contains(slot.Index))
-                    {
-                        if (ShouldReportFarmIssue(slot.Index))
-                            EmitAutoFarmStatus("waiting_march_home", slot,
-                                detail: $"All {queueLimit} march slots are out; this dispatch waits for a server slot to free.");
-                        return;
-                    }
                 }
 
                 target = null;
@@ -10119,6 +10063,10 @@ public sealed class BackendService : IDisposable
                 activeMarches = _farmActiveMarches.ToArray();
             }
 
+            // MapData is authoritative for formation availability. If neither
+            // configured hero appears in an existing march, this slot is free
+            // to allocate regardless of local timing estimates or node/coordinate
+            // heuristics.
             var heroesBusy = activeMarches.Any(active =>
                 FarmHeroAssignmentPolicy.SlotHeroesBusy(
                     slot.Hero1,
@@ -11429,13 +11377,33 @@ public sealed class BackendService : IDisposable
                         }
                     }
                     var nowForMarch = DateTime.UtcNow;
-                    var state = _farmMarchPhases.TryGetValue(march.MarchEntityId, out var explicitPhase)
-                        ? explicitPhase
-                        : endUtc is { } end && end <= nowForMarch
+                    var state = "marching";
+                    if (_farmMarchPhases.TryGetValue(march.MarchEntityId, out var explicitPhase)
+                        && explicitPhase == "returning")
+                    {
+                        state = "returning";
+                    }
+                    else if (_farmMarchTimes.TryGetValue(march.MarchEntityId, out var time)
+                             && time.EndUtc is { } timedEnd)
+                    {
+                        state = timedEnd <= nowForMarch
+                            ? "returning"
+                            : time.StartUtc is { } timedStart && timedStart <= nowForMarch
+                                ? "gathering"
+                                : "marching";
+                    }
+                    else if (_farmMarchPhases.TryGetValue(march.MarchEntityId, out explicitPhase))
+                    {
+                        state = explicitPhase;
+                    }
+                    else
+                    {
+                        state = endUtc is { } end && end <= nowForMarch
                             ? "returning"
                             : march.TargetType == 5 && march.TargetId != 0
                                 ? "gathering"
                                 : "marching";
+                    }
 
                     var showStartUtc = state == "returning" ? null : startUtc;
                     var showEndUtc = state == "returning" ? null : endUtc;

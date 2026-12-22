@@ -11,6 +11,9 @@ public class FarmPolicyTests
         Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 20, 30));
         Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 30, 10));
         Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 0, 10, 0));
+        // A returning MapData entry still occupies the hero; it becomes free
+        // only when the server removes or reports the march home.
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 20, 30));
         Assert.False(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 30, 40));
     }
 

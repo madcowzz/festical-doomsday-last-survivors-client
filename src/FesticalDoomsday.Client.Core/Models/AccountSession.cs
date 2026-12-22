@@ -439,9 +439,25 @@ public sealed class AccountSession : INotifyPropertyChanged
     public bool FarmNotReady => !FarmReady;
     public bool FarmOffline => !IsConnected;
 
-    /// <summary>The card chip text: running, ready (green) or not ready (red).</summary>
+    /// <summary>Number of authoritative active/returning marches in the latest farm snapshot.</summary>
+    private int _activeFarmMarchCount;
+
+    public int ActiveFarmMarchCount
+    {
+        get => _activeFarmMarchCount;
+        set
+        {
+            if (Set(ref _activeFarmMarchCount, Math.Max(0, value)))
+            {
+                Raise(nameof(FarmChipText));
+                Raise(nameof(FarmChipTip));
+            }
+        }
+    }
+
+    /// <summary>The card chip text: running with an active march count, ready (green) or not ready (red).</summary>
     public string FarmChipText => FarmRunning
-        ? Localizer.Instance["AutoFarmChipRunning"]
+        ? Localizer.Instance.Format("FarmingOutCount", ActiveFarmMarchCount)
         : FarmReady
             ? Localizer.Instance["AutoFarmReady"]
             : Localizer.Instance["AutoFarmNotReady"];

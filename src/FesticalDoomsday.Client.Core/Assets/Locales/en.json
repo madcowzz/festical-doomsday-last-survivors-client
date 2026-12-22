@@ -333,7 +333,7 @@
     "AutoFarmTipRunning": "Auto Farm is ON and gathering — open the panel to see it",
     "AutoFarmReady": "Auto Farm Ready",
     "AutoFarmNotReady": "Auto Farm Not Ready",
-    "AutoFarmChipRunning": "Auto Farm Running",
+    "FarmingOutCount": "Farming {0} out",
     "AutoFarmChipTipReady": "A complete army list is saved for this account. The toolbar Start AutoFarm button will start it. Click to edit the list.",
     "AutoFarmChipTipNotReady": "No saved army list yet. Click to choose heroes and troops, then press Save.",
     "AutoFarmChipTipRunning": "Auto Farm is gathering with this account's saved army list. Click to open its panel.",
