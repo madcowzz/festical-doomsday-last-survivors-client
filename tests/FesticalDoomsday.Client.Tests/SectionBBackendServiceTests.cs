@@ -194,7 +194,7 @@ public class SectionBBackendServiceTests
     }
 
     [Fact]
-    public void StopRunningFarm_RecallsEveryActiveMarchWithoutWaiting()
+    public void StopRunningFarm_PausesWithoutRecallingActiveMarches()
     {
         var account = NewAccount();
         try
@@ -203,9 +203,9 @@ public class SectionBBackendServiceTests
 
             // One march known through its target machine, another only
             // through the dispatch-time MarchIndex -> slot mapping (its busy
-            // gate already released). Stopping must recall both slots: the
-            // recall is issued fire-and-forget, never waited on, so this
-            // returns with the slots parked as recalled and no connection.
+            // gate already released). Stopping only pauses new dispatches:
+            // the marches already out stay out, so nothing is parked as
+            // recalled. Bringing them home is the explicit Recall All action.
             var ledger = (FarmTargetLedger)GetField(account, "_farmTargets")!;
             var machine = ledger.Begin(0, 42, new AutoFarmSlotPayload { Index = 0 },
                 new WorldEntity { EntityId = 42, Kind = 103 }, DateTime.UtcNow);
@@ -219,8 +219,8 @@ public class SectionBBackendServiceTests
                    "hero1":42,"vehicle_id":0,"troop_id":7,"troop_count":20,"target_percent":100}]}
                 """));
 
-            Assert.Contains(0, Recalled(account));
-            Assert.Contains(1, Recalled(account));
+            Assert.Empty(Recalled(account));
+            Assert.False(((AutoFarmPlanPayload?)GetField(account, "_farmPlan"))!.Enabled);
         }
         finally
         {
