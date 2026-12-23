@@ -18,7 +18,7 @@
     <Product>Festical Doomsday Last Survivors Client Core</Product>
     <Copyright>Copyright (c) Festical Doomsday Last Survivors Client contributors</Copyright>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/Alirezatz/festical-doomsday-last-survivors-client</RepositoryUrl>
+    <RepositoryUrl>https://github.com/madcowzz/festical-doomsday-last-survivors-client</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>festical;doomsday;last-survivors;protocol;backend</PackageTags>
     <IsPackable>true</IsPackable>

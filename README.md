@@ -35,7 +35,7 @@ Published builds are self-contained single-file executables — nothing else to 
 
 ## Download
 
-From [Releases](https://github.com/Alirezatz/festical-doomsday-last-survivors-client/releases):
+From [Releases](https://github.com/madcowzz/festical-doomsday-last-survivors-client/releases):
 
 | Platform | Archive |
 | --- | --- |
@@ -88,7 +88,7 @@ opcode table. See [docs/update-client.md](docs/update-client.md).
 ## Build from source
 
 ```bash
-git clone https://github.com/Alirezatz/festical-doomsday-last-survivors-client.git
+git clone https://github.com/madcowzz/festical-doomsday-last-survivors-client.git
 cd festical-doomsday-last-survivors-client
 dotnet run --project ./src/FesticalDoomsday.Client/FesticalDoomsday.Client.csproj   # run
 dotnet build ./FesticalDoomsdayClient.sln --configuration Release                   # build all
