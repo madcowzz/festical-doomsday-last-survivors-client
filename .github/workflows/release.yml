@@ -57,9 +57,7 @@ jobs:
             cli_archive: FesticalDoomsdayClient.Cli-macos-arm64.7z
             server_archive: FesticalDoomsdayServer-macos-arm64.7z
           - name: macOS x64
-            # Cross-published from the arm64 runner: the macos-15-intel pool
-            # repeatedly failed to acquire a runner and timed the job out.
-            os: macos-15
+            os: macos-15-intel
             rid: osx-x64
             folder: macos-x64
             archive: FesticalDoomsdayClient-macos-x64.7z
