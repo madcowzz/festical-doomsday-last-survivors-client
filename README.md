@@ -1,17 +1,19 @@
 # Festical Doomsday Last Survivors Client
 
-Unofficial multi-account manager for **Doomsday: Last Survivors** (Festical Doomsday). **Version 4.4.0**.
+Unofficial multi-account manager for **Doomsday: Last Survivors** (Festical Doomsday). **Version 4.5.0**.
 
 One window for all your accounts: connect them together, run alliance actions, automations and a shared log — with the game protocol, raw TCP client and edge routing written from scratch in C#.
 
 > Unofficial community client — **not** made, endorsed or supported by IGG. Use at your own risk and only with throwaway accounts (see below).
 
-## What's new in 4.4.0
+## What's new in 4.5.0
 
-- **Shared Core library and headless API Server** — protocol, TCP client, backend, models, catalogs and all 16 locales now live in Core. The new Server exposes the same backend over `/api/v1` with SSE events, OpenAPI and safe `setting.json` configuration.
-- **Core downloads for developers** — every release includes `FesticalDoomsday.Client.Core-net10.0.zip` and `.nupkg`.
-- **Faster, more reliable connections** — Connect All uses a paced queue, Auto Connect keeps accounts online, and dead connections are detected.
-- **16 languages** — all locale files are in Core, with corrected Persian placeholders.
+- **Auto Farm tracks what the server says is out** — live marches from `0x278D MapData`, `0x2794`, `0x380B` and `0x2966/0x2967`; recall with the game's own MoveBack (`0x2790`) and a new **Farm Status** window listing every active/returning march. Stop and Pause no longer recall: recall is explicit.
+- **Auto Bounty lives alongside Auto Farm** — the Battle Royale match runs server-side without entering the instance, returns to the world region with `TempLeave`, ignores Bounty-region `MapData`, and keeps Auto Farm dispatching on separate formations.
+- **Auto Reconnect per account, with Duplicate Login handling** — own timeout and attempts, and a new *On duplicate login, reconnect after (minutes)* setting so the kickout notice (`0x27A5`) does not start a reconnect fight.
+- **Safer account files** — atomic writes with a `.bak` backup, trailing-brace repair and `.corrupt-*` preservation instead of losing the file.
+- **API Server additions** — `POST /api/v1/accounts/reconnect`, `GET /api/v1/accounts/farm/marches`, and the recall endpoints `POST /api/v1/accounts/farm/march/recall` and `.../farm/marches/recall-all`.
+- Full list: [docs/release-notes-v4.5.0.md](docs/release-notes-v4.5.0.md).
 
 ## Features
 
