@@ -306,7 +306,7 @@ public partial class MainWindow : Window
         StatusLine.Text = _statusMessage.Length > 0 ? _statusMessage : _accounts.Count == 0
             ? Localizer.Instance.Format("TextAddAccountJsonFilesHint")
             : _customServerEnabled
-                ? Localizer.Instance.Format("TextNewConnectionsUseEvery", _customServerHost)
+                ? Localizer.Instance.Format("TextNewConnectionsUseEvery", _customServerHost ?? string.Empty)
                 : connected == 0
                     ? Localizer.Instance.Format("TextReadyConnectWhenStart")
                     : Localizer.Instance.Format("TextAccountsOnline", connected, _accounts.Count);
@@ -1430,7 +1430,7 @@ public partial class MainWindow : Window
         if (!ConfirmGuarded(
                 Localizer.Instance.Format("TextConfirmAllianceAction"),
                 action == "guild_leave" ? Localizer.Instance.Format("TextSendLeaveRequestsAll")
-                    : Localizer.Instance.Format("TextSendJoinRequestsAll", guildName),
+                    : Localizer.Instance.Format("TextSendJoinRequestsAll", guildName ?? string.Empty),
                 Localizer.Instance[action == "guild_leave" ? "DialogLeave" : "DialogJoin"],
                 Localizer.Instance["DialogCancel"]))
             return;
@@ -1975,7 +1975,7 @@ public partial class MainWindow : Window
                     }
                     else
                     {
-                        AddLog(prefix + Localizer.Instance.Format("TextBagUseRefusedError", itemName, ReadNumber(message, "error_code"), ReadString(message, "message")), "error");
+                        AddLog(prefix + Localizer.Instance.Format("TextBagUseRefusedError", itemName, ReadNumber(message, "error_code"), ReadString(message, "message") ?? string.Empty), "error");
                     }
 
                     break;
