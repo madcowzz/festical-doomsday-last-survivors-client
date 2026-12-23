@@ -1054,6 +1054,50 @@ public class ProtocolTests
         Assert.Null(report);
     }
 
+    [Fact]
+    public void BuildMapDataRequest_Uses278CWithEmptyBody()
+    {
+        var request = Protocol.BuildMapDataRequest();
+
+        var reader = new Protocol.FrameReader();
+        var frame = Assert.Single(reader.Feed(request));
+        Assert.Equal(Protocol.MapDataRequest, frame.Opcode);
+        Assert.Empty(frame.Body);
+    }
+
+    [Fact]
+    public void ParseMapDataReply_ReadsAllMarchIndexesIncludingGaps()
+    {
+        var marchTwo = Protocol.Concat(
+            Protocol.FVarint(1, 2),
+            Protocol.FVarint(3, 281474996163375UL));
+        var marchFour = Protocol.Concat(
+            Protocol.FVarint(1, 4),
+            Protocol.FVarint(3, 281474996163377UL));
+        var marchSeven = Protocol.Concat(
+            Protocol.FVarint(1, 7),
+            Protocol.FVarint(3, 281474996163380UL));
+        var marchEight = Protocol.Concat(
+            Protocol.FVarint(1, 8),
+            Protocol.FVarint(3, 281474996163381UL));
+        var body = Protocol.Concat(
+            Protocol.FVarint(4, 27),
+            Protocol.FMsg(2, marchTwo),
+            Protocol.FMsg(2, marchFour),
+            Protocol.FMsg(2, marchSeven),
+            Protocol.FMsg(2, marchEight),
+            Protocol.FVarint(99, 0));
+
+        var snapshot = Protocol.ParseMapDataReply(body);
+
+        Assert.Equal(27UL, snapshot.RegionId);
+        Assert.Equal(0, snapshot.ErrorCode);
+        Assert.Equal([2UL, 4UL, 7UL, 8UL], snapshot.Marches.Select(march => march.MarchIndex));
+
+        var request = Protocol.BuildUpdatePlayerMapDataRequest(27);
+        Assert.Equal(Protocol.FVarint(1, 27), request);
+    }
+
     // ---- Refinery (TroopEquipFarm) -------------------------------------------
 
     private static byte[] RefinerySeed(uint seedId, ulong count) =>
@@ -1256,6 +1300,49 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void MarchTargetData_RequestUsesNodeEntityIdAndReplyCarriesCollectTimes()
+    {
+        const ulong regionId = 1001;
+        const ulong targetNodeId = 424242;
+        const ulong marchEntityId = 515151;
+
+        var request = Protocol.BuildGetMarchTargetDataRequest(regionId, targetNodeId);
+        var requestFields = Protocol.Parse(request);
+        Assert.Equal(regionId, Assert.Single(requestFields, field => field.Number == 1).Varint);
+        Assert.Equal(targetNodeId, Assert.Single(requestFields, field => field.Number == 2).Varint);
+
+        var collectData = Protocol.Concat(
+            Protocol.FVarint(4, 900),
+            Protocol.FVarint(5, marchEntityId),
+            Protocol.FVarint(6, 1_700_000_100),
+            Protocol.FVarint(7, 1_700_000_460),
+            Protocol.FVarint(8, 100),
+            Protocol.FVarint(9, 80),
+            Protocol.FVarint(10, 1000),
+            Protocol.FVarint(11, 1));
+        var targetData = Protocol.Concat(
+            Protocol.FVarint(1, 5),
+            Protocol.FVarint(2, targetNodeId),
+            Protocol.FVarint(3, 6001),
+            Protocol.FMsg(6, collectData));
+        var replyBody = Protocol.Concat(
+            Protocol.FMsg(1, targetData),
+            Protocol.FVarint(99, 0));
+
+        var reply = Protocol.ParseGetMarchTargetDataReply(replyBody);
+        Assert.Equal(0, reply.ErrorCode);
+        Assert.Equal(targetNodeId, reply.EntityId);
+        Assert.Equal(marchEntityId, reply.MarchEntityId);
+        Assert.Equal(900U, reply.RemainResourceCount);
+        Assert.Equal(1_700_000_100L, reply.StartTime);
+        Assert.Equal(1_700_000_460L, reply.EndTime);
+        Assert.Equal(100U, reply.AlreadyCollect);
+        Assert.Equal(80U, reply.Speed);
+        Assert.Equal(1000U, reply.MaxCollectCount);
+        Assert.True(reply.IsProtect);
+    }
+
+    [Fact]
     public void FarmCatalog_CarriesNodeScienceGatesAndTroopSpeeds()
     {
         // world_resource.RequestScience: steel needs tech 5001, oil 5002,
@@ -1272,6 +1359,18 @@ public class ProtocolTests
         Assert.InRange(prior, 600.0, 1600.0);
         Assert.True(prior < 1000.0, "a below-median stack must start from a slower prior than the default");
         Assert.Equal(0.0, FarmCatalog.CatalogInitialSpeed(999999));
+
+        Assert.Equal(480_000UL, FarmCatalog.NodeStock(FarmCatalog.FoodType, 3));
+        Assert.Equal(720_000UL, FarmCatalog.NodeStock(FarmCatalog.FoodType, 4));
+        Assert.Equal(960_000UL, FarmCatalog.NodeStock(FarmCatalog.WoodType, 5));
+        Assert.Equal(1_200_000UL, FarmCatalog.NodeStock(FarmCatalog.WoodType, 6));
+        Assert.Equal(1_320_000UL, FarmCatalog.NodeStock(FarmCatalog.FoodType, 7));
+        Assert.Equal(660_000UL, FarmCatalog.NodeStock(FarmCatalog.SteelType, 7));
+        Assert.Equal(264_000UL, FarmCatalog.NodeStock(FarmCatalog.OilType, 7));
+
+        Assert.Equal(6u, FarmCatalog.NearestNodeLevel(FarmCatalog.FoodType, 1_100_000));
+        Assert.Equal(7u, FarmCatalog.NearestNodeLevel(FarmCatalog.FoodType, 1_250_000));
+        Assert.Equal(7u, FarmCatalog.NearestNodeLevel(FarmCatalog.FoodType, 1_500_000));
     }
 
     [Fact]

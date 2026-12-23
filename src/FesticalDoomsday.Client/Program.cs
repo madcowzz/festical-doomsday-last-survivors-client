@@ -15,15 +15,17 @@ internal static class Program
             string.Equals(arg, "--crash-log", StringComparison.OrdinalIgnoreCase));
         _diagnosticLoggingEnabled = crashLoggingEnabled;
 
-        WriteDiagnostic("Startup", $"args={string.Join(" ", args)}; os={RuntimeInformation.OSDescription}; arch={RuntimeInformation.OSArchitecture}; framework={RuntimeInformation.FrameworkDescription}; process={Environment.ProcessPath}; base={AppContext.BaseDirectory}");
+        ConfigureWerLocalDumps();
+
+        WriteDiagnostic("Startup", $"args={string.Join(" ", args)}; pid={Environment.ProcessId}; os={RuntimeInformation.OSDescription}; arch={RuntimeInformation.OSArchitecture}; framework={RuntimeInformation.FrameworkDescription}; process={Environment.ProcessPath}; base={AppContext.BaseDirectory}");
         WriteWebViewDiagnostics();
 
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
             WriteCrash(eventArgs.ExceptionObject as Exception,
-                "AppDomain.CurrentDomain.UnhandledException", crashLoggingEnabled);
+                "AppDomain.CurrentDomain.UnhandledException");
         TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
         {
-            WriteCrash(eventArgs.Exception, "TaskScheduler.UnobservedTaskException", crashLoggingEnabled);
+            WriteCrash(eventArgs.Exception, "TaskScheduler.UnobservedTaskException");
             eventArgs.SetObserved();
         };
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -31,6 +33,7 @@ internal static class Program
 
         var lifetimeArgs = args
             .Where(arg => !string.Equals(arg, "--crash-log", StringComparison.OrdinalIgnoreCase)
+                       && !string.Equals(arg, "--farm-log", StringComparison.OrdinalIgnoreCase)
                        && !string.Equals(arg, "--install-webview2", StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
@@ -40,7 +43,7 @@ internal static class Program
         }
         catch (Exception exception)
         {
-            WriteCrash(exception, "Program.Main", crashLoggingEnabled);
+            WriteCrash(exception, "Program.Main");
             throw;
         }
     }
@@ -163,13 +166,36 @@ internal static class Program
         }
     }
 
-    private static void WriteCrash(Exception? exception, string source, bool crashLoggingEnabled)
+    private static void ConfigureWerLocalDumps()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+                return;
+
+            var dumpDirectory = Path.Combine(localAppData, "FesticalDoomsday", "CrashDumps");
+            Directory.CreateDirectory(dumpDirectory);
+
+            using var dumps = Registry.CurrentUser.CreateSubKey(
+                @"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FesticalDoomsdayClient.exe");
+            dumps?.SetValue("DumpFolder", dumpDirectory, RegistryValueKind.ExpandString);
+            dumps?.SetValue("DumpType", 2, RegistryValueKind.DWord);
+            dumps?.SetValue("DumpCount", 10, RegistryValueKind.DWord);
+        }
+        catch (Exception exception)
+        {
+            WriteDiagnostic("WERLocalDumps", "Could not configure local crash dumps: " + exception);
+        }
+    }
+
+    private static void WriteCrash(Exception? exception, string source)
     {
         var message = exception?.ToString() ?? "Unknown exception";
-        WriteDiagnostic(source, message);
-
-        if (!crashLoggingEnabled)
-            return;
+        WriteDiagnostic(source, $"pid={Environment.ProcessId}; runtime={RuntimeInformation.FrameworkDescription}{Environment.NewLine}{message}");
 
         try
         {

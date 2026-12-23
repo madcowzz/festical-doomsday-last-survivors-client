@@ -55,7 +55,8 @@ public partial class MainWindow : Window
     private GrowUpWindow? _growUpWindow;
     private readonly HashSet<string> _growUpResourcePromptIds = new(StringComparer.Ordinal);
     private RefineryWindow? _refineryWindow;
-    private AutoFarmWindow? _autoFarmWindow;
+    private FarmStatusWindow? _farmStatusWindow;
+    private AutoFarmSettingsWindow? _autoFarmSettingsWindow;
     private BagWindow? _bagWindow;
     private InventoryWindow? _inventoryWindow;
     private AutoCollectRewardsWindow? _autoCollectRewardsWindow;
@@ -74,7 +75,6 @@ public partial class MainWindow : Window
     private bool _giftCollectEnabled;
     private bool _allianceTechEnabled;
     /// <summary>Auto Connect is off by default and stays off until the user turns it on from the menu.</summary>
-    private bool _autoConnectEnabled;
     private bool _consoleVisible = true;
     private DotState _dotState = (DotState)(-1);
     private string _statusMessage = string.Empty;
@@ -131,7 +131,6 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = this;
         Icon = LoadWindowIcon();
-        UpdateAutoConnectMenu();
         AccountCards.ItemsSource = _visibleAccounts;
         AccountTree.ItemsSource = _accountGroups;
         ConsoleList.ItemsSource = _console;
@@ -658,6 +657,23 @@ public partial class MainWindow : Window
         if (account.CustomName != result.CustomName)
             account.CustomName = result.CustomName;
 
+        account.AutoReconnectEnabled = result.AutoReconnect;
+        account.AutoReconnectTimeoutSeconds = result.AutoReconnectTimeoutSeconds;
+        account.AutoReconnectRetries = result.AutoReconnectRetries;
+        account.DuplicateLoginReconnectMinutes = result.DuplicateLoginReconnectMinutes;
+        if (account.IsConnected || account.IsConnecting)
+        {
+            TrySendToBackend(account, new
+            {
+                action = "configure_auto_reconnect",
+                account = account.CapturePath,
+                enabled = result.AutoReconnect,
+                timeout_seconds = result.AutoReconnectTimeoutSeconds,
+                retries = result.AutoReconnectRetries,
+                duplicate_login_minutes = result.DuplicateLoginReconnectMinutes
+            });
+        }
+
         if (account.AutoFarm.Enabled != result.AutoFarm)
         {
             account.AutoFarm.Enabled = result.AutoFarm;
@@ -763,10 +779,46 @@ public partial class MainWindow : Window
     /// </summary>
     private void AutoFarm_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Control { Tag: AccountSession account })
+        if (sender is not Control { Tag: AccountSession account } || !account.IsConnected)
             return;
 
-        if (_autoFarmWindow is { } open)
+        if (_farmStatusWindow is { } open)
+        {
+            if (ReferenceEquals(open.Account, account))
+            {
+                open.Activate();
+                TrySendToBackend(account, new { action = "farm_state", account = account.CapturePath });
+                return;
+            }
+            open.Close();
+        }
+
+        var window = new FarmStatusWindow(account);
+        window.SettingsRequested += () => OpenAutoFarmSettings(account);
+        window.MarchRecallRequested += marchIndex => TrySendToBackend(account, new
+        {
+            action = "farm_recall_march",
+            account = account.CapturePath,
+            sub_type = marchIndex
+        });
+        window.RecallAllRequested += () => TrySendToBackend(account, new
+        {
+            action = "farm_recall_all",
+            account = account.CapturePath
+        });
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_farmStatusWindow, window))
+                _farmStatusWindow = null;
+        };
+        _farmStatusWindow = window;
+        window.Show(this);
+        TrySendToBackend(account, new { action = "farm_state", account = account.CapturePath });
+    }
+
+    private void OpenAutoFarmSettings(AccountSession account)
+    {
+        if (_autoFarmSettingsWindow is { } open)
         {
             if (ReferenceEquals(open.Account, account))
             {
@@ -777,7 +829,7 @@ public partial class MainWindow : Window
             open.Close();
         }
 
-        var window = new AutoFarmWindow(account)
+        var window = new AutoFarmSettingsWindow(account)
         {
             Title = Localizer.Instance.Format("AutoFarmSubtitle", account.PlayerNameText)
         };
@@ -787,24 +839,22 @@ public partial class MainWindow : Window
             action = "farm_state",
             account = account.CapturePath
         });
-        window.FarmRecallRequested += slotIndex => TrySendToBackend(account, new
+        window.FarmRunningChanged += enabled =>
         {
-            action = "farm_recall",
-            account = account.CapturePath,
-            sub_type = slotIndex
-        });
-        window.FarmResumeRequested += slotIndex => TrySendToBackend(account, new
-        {
-            action = "farm_resume",
-            account = account.CapturePath,
-            sub_type = slotIndex
-        });
+            account.AutoFarm.Enabled = enabled;
+            _planStore.Save(AutoFarmPlanStore.KeyFor(account.CapturePath), account.AutoFarm);
+            account.RefreshFarmChip();
+            if (!enabled)
+                account.ClearFarmSlotStatuses();
+            if (account.IsConnected)
+                SendAutoFarmPlan(account);
+        };
         window.Closed += (_, _) =>
         {
-            if (ReferenceEquals(_autoFarmWindow, window))
-                _autoFarmWindow = null;
+            if (ReferenceEquals(_autoFarmSettingsWindow, window))
+                _autoFarmSettingsWindow = null;
         };
-        _autoFarmWindow = window;
+        _autoFarmSettingsWindow = window;
         window.Show(this);
     }
 
@@ -827,8 +877,6 @@ public partial class MainWindow : Window
             _planStore.Save(AutoFarmPlanStore.KeyFor(account.CapturePath), account.AutoFarm);
             account.FarmPlanSaved = account.FarmHasCompleteSlot;
             account.RefreshFarmChip();
-            if (_autoFarmEnabled && account.FarmReady && account.IsConnected)
-                account.AutoFarm.Enabled = true;
         }
         catch (Exception exception)
         {
@@ -1064,7 +1112,7 @@ public partial class MainWindow : Window
     {
         if (_transportWindow is { } transport && ReferenceEquals(transport.Account, account))
             transport.Close();
-        if (_autoFarmWindow is { } farm && ReferenceEquals(farm.Account, account))
+        if (_autoFarmSettingsWindow is { } farm && ReferenceEquals(farm.Account, account))
             farm.Close();
         if (_bagWindow is { } bag && ReferenceEquals(bag.Account, account))
             bag.Close();
@@ -1161,12 +1209,6 @@ public partial class MainWindow : Window
                     action = "alliance_help_mode",
                     account = account.CapturePath,
                     mode = account.AllianceHelpMode
-                });
-                TrySendToBackend(account, new
-                {
-                    action = "bounty_auto",
-                    account = account.CapturePath,
-                    enabled = account.BountyAutoEnabled
                 });
             }
 
@@ -1307,9 +1349,6 @@ public partial class MainWindow : Window
             !ReferenceEquals(picked, Localizer.Instance.CurrentLanguage))
             ApplyLanguage(picked.Code);
     }
-
-    /// <summary>Switches between English and Persian; kept for the two-language callers.</summary>
-    internal void ApplyLanguage(bool persian) => ApplyLanguage(persian ? "fa" : "en");
 
     internal void ApplyLanguage(string code)
     {
@@ -1511,6 +1550,34 @@ public partial class MainWindow : Window
         AddLog(Localizer.Instance.Format("TextAddedAccountCredentialsRemain", account.DisplayName), "success");
     }
 
+    private async Task StartAutoReconnectAccountsAsync()
+    {
+        var pending = _accounts.Where(account =>
+            account.AutoReconnectEnabled && !account.IsConnected && !account.IsConnecting).ToArray();
+        if (pending.Length == 0)
+            return;
+
+        _bulkConnectRunning = true;
+        AccountCards.IsEnabled = false;
+        RefreshUi();
+        try
+        {
+            await ConnectPacing.RunAsync(pending, account =>
+            {
+                var customServerHost = account.UseCustomServer && !string.IsNullOrWhiteSpace(account.CustomServerHost)
+                    ? account.CustomServerHost
+                    : null;
+                return ConnectAccountAsync(account, customServerHost);
+            }, cancelled: () => _windowClosed);
+        }
+        finally
+        {
+            _bulkConnectRunning = false;
+            AccountCards.IsEnabled = true;
+            RefreshUi();
+        }
+    }
+
     private void LoadAccounts()
     {
         foreach (var path in _store.Load())
@@ -1636,7 +1703,6 @@ public partial class MainWindow : Window
         LeaveSelectedMenuItem.IsEnabled = hasConnectedSelectedAccount && !busy;
         // Turning Auto Connect on connects the offline accounts one after
         // another: it waits until no other account operation is running.
-        AutoConnectOnMenuItem.IsEnabled = !busy;
 
         var total = _accounts.Count;
         var selectedCount = _accounts.Count(account => account.IsSelected);
@@ -2063,6 +2129,35 @@ public partial class MainWindow : Window
         UpdateControls();
     }
 
+    private void SetSelectedAutoReconnect(bool enabled)
+    {
+        var targets = GetSelectedAccounts();
+        foreach (var account in targets)
+        {
+            account.AutoReconnectEnabled = enabled;
+            if (account.IsConnected || account.IsConnecting)
+            {
+                TrySendToBackend(account, new
+                {
+                    action = "configure_auto_reconnect",
+                    account = account.CapturePath,
+                    enabled,
+                    timeout_seconds = account.AutoReconnectTimeoutSeconds,
+                    retries = account.AutoReconnectRetries,
+                    duplicate_login_minutes = account.DuplicateLoginReconnectMinutes
+                });
+            }
+        }
+
+        SetStatus(Localizer.Instance.Format("TextAutoReconnectSetForSelected",
+            Localizer.Instance[enabled ? "CommonEnabled" : "CommonDisabled"], targets.Count),
+            enabled ? "success" : "info");
+        UpdateControls();
+    }
+
+    private void EnableAutoReconnectMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoReconnect(true);
+    private void DisableAutoReconnectMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoReconnect(false);
+
     private void EnableAutoRefineryMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoRefinery(true);
     private void DisableAutoRefineryMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoRefinery(false);
 
@@ -2330,93 +2425,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---- Auto Connect ------------------------------------------------------
-
-    /// <summary>Shows the Auto Connect state in the menu; OFF is the default.</summary>
-    private void UpdateAutoConnectMenu()
-    {
-        AutoConnectOnMenuItem.IsChecked = _autoConnectEnabled;
-        AutoConnectOffMenuItem.IsChecked = !_autoConnectEnabled;
-        AutoConnectMenuItem.Header = _autoConnectEnabled ? "Auto Connect: ON" : "Auto Connect: OFF";
-    }
-
-    /// <summary>
-    /// Auto Connect is off by default. While it is on, the backend connects
-    /// any account that goes offline again right away: the server dropped
-    /// it, the user disconnected it, or a connect failed.
-    /// </summary>
-    private async void AutoConnectOn_Click(object? sender, RoutedEventArgs e)
-    {
-        if (_autoConnectEnabled)
-            return;
-
-        if (_bulkConnectRunning || _guildActionRunning || _disconnectAllRunning ||
-            _accounts.Any(account => account.IsConnecting))
-        {
-            // Connecting the offline accounts must not interleave with
-            // another account operation. The menu item is disabled meanwhile;
-            // this only catches a click that got through just before.
-            AddLog(Localizer.Instance["AutoConnectBusy"], "warn");
-            UpdateAutoConnectMenu();
-            return;
-        }
-
-        try
-        {
-            EnsureBridge();
-        }
-        catch (Exception ex)
-        {
-            UpdateAutoConnectMenu();
-            AddLog(Localizer.Instance.Format("TextStartSharedBackend", ex.Message), "error");
-            return;
-        }
-
-        _autoConnectEnabled = true;
-        UpdateAutoConnectMenu();
-        AddLog(Localizer.Instance["AutoConnectOn"], "success");
-
-        // Accounts that were never connected in this run are not known to
-        // the backend yet: connect them here, paced like Connect All. The
-        // switch itself then reaches every account the backend knows.
-        var pending = _accounts.Where(account => !account.IsConnected && !account.IsConnecting).ToArray();
-        _bulkConnectRunning = true;
-        AccountCards.IsEnabled = false;
-        RefreshUi();
-        try
-        {
-            // Paced like Connect All: a few accounts at a time.
-            await ConnectPacing.RunAsync(pending, account =>
-            {
-                var customServerHost = account.UseCustomServer && !string.IsNullOrWhiteSpace(account.CustomServerHost)
-                    ? account.CustomServerHost
-                    : null;
-                return ConnectAccountAsync(account, customServerHost);
-            }, cancelled: () => !_autoConnectEnabled || _windowClosed);
-
-            if (_autoConnectEnabled && !_windowClosed)
-                TrySendToBackend(null, new { action = "auto_connect_set", enabled = true });
-        }
-        finally
-        {
-            _bulkConnectRunning = false;
-            AccountCards.IsEnabled = true;
-            RefreshUi();
-        }
-    }
-
-    private void AutoConnectOff_Click(object? sender, RoutedEventArgs e)
-    {
-        if (!_autoConnectEnabled)
-            return;
-
-        _autoConnectEnabled = false;
-        UpdateAutoConnectMenu();
-        if (_bridge is { IsRunning: true })
-            TrySendToBackend(null, new { action = "auto_connect_set", enabled = false });
-        AddLog(Localizer.Instance["AutoConnectOff"]);
-    }
-
     private void EnableAllianceHelpForConnectedAccounts()
     {
         var disabledAccounts = _accounts
@@ -2640,7 +2648,8 @@ public partial class MainWindow : Window
             // The parsed line lives exactly as long as this handler runs.
             using var document = JsonDocument.Parse(line);
             var message = document.RootElement;
-            if (_windowClosed || !message.TryGetProperty("type", out var typeValue))
+            if (_windowClosed || !message.TryGetProperty("type", out var typeValue) ||
+                typeValue.ValueKind != JsonValueKind.String)
                 return;
             var type = typeValue.GetString();
             if (type == "ready")
@@ -2698,16 +2707,6 @@ public partial class MainWindow : Window
                             GetNumber(message, "skipped_accounts"),
                             GetNumber(message, "failed_accounts")));
                     }
-                    return;
-                }
-                if (type == "auto_connect_state")
-                {
-                    // The backend owns the switch: the menu shows what it says.
-                    _autoConnectEnabled =
-                        message.TryGetProperty("enabled", out var autoConnectEnabled) &&
-                        autoConnectEnabled.ValueKind == JsonValueKind.True;
-                    UpdateAutoConnectMenu();
-                    RefreshUi();
                     return;
                 }
                 if (type == "error")
@@ -2827,6 +2826,7 @@ public partial class MainWindow : Window
                     var farmMessage = farmStatus switch
                     {
                         "started" => Localizer.Instance["AutoFarmRunning"],
+                        "waiting_map" when !string.IsNullOrEmpty(statusDetail) => statusDetail,
                         "waiting_map" => Localizer.Instance["AutoFarmWaitingMap"],
                         "stopped" => Localizer.Instance["AutoFarmStopped"],
                         "active" => Localizer.Instance.Format("AutoFarmAlreadyActive", slotNumber),
@@ -2893,7 +2893,7 @@ public partial class MainWindow : Window
                         };
                         AddLog(prefix + farmMessage, statusLevel);
                         if ((!calmMode || farmStatus is "started" or "stopped") &&
-                            _autoFarmWindow is { } farmWindow &&
+                            _autoFarmSettingsWindow is { } farmWindow &&
                             ReferenceEquals(farmWindow.Account, account))
                             farmWindow.ShowFarmStatus(farmMessage, statusLevel);
                     }
@@ -2936,11 +2936,19 @@ public partial class MainWindow : Window
 
                     var farmEnabled = message.TryGetProperty("enabled", out var farmStateEnabled) &&
                                       farmStateEnabled.ValueKind == JsonValueKind.True;
+                    var activeMarchCount = message.TryGetProperty("marches", out var marches) &&
+                                           marches.ValueKind == JsonValueKind.Array
+                        ? marches.GetArrayLength()
+                        : 0;
+                    account.ActiveFarmMarchCount = activeMarchCount;
                     account.ApplyFarmState(farmEnabled, states);
                     account.FarmRunning = farmEnabled;
-                    if (_autoFarmWindow is { } stateWindow &&
+                    if (_autoFarmSettingsWindow is { } stateWindow &&
                         ReferenceEquals(stateWindow.Account, account))
                         stateWindow.RefreshSlotStates();
+                    if (_farmStatusWindow is { } statusWindow &&
+                        ReferenceEquals(statusWindow.Account, account))
+                        statusWindow.ApplyFarmState(message);
                     break;
                 }
                 case "alliance_help_state":
@@ -3003,7 +3011,9 @@ public partial class MainWindow : Window
                                         bountyEnabledValue.ValueKind == JsonValueKind.True;
                     account.BountyMode = bountyState == "unavailable"
                         ? "unavailable"
-                        : bountyEnabled ? "on" : "off";
+                        : bountyState == "in_battle"
+                            ? "in_battle"
+                            : bountyEnabled ? "on" : "off";
                     if (bountyState == "unavailable")
                     {
                         AddLog(prefix + Localizer.Instance.Format("TextBountyOffAccountError"),
@@ -3036,9 +3046,11 @@ public partial class MainWindow : Window
                 case "bounty_tickets":
                     if (message.TryGetProperty("known", out var ticketsKnown) && ticketsKnown.ValueKind == JsonValueKind.True &&
                         message.TryGetProperty("tickets", out var ticketValue) &&
+                        ticketValue.ValueKind == JsonValueKind.Number &&
                         ticketValue.TryGetUInt64(out var tickets))
                     {
                         var lastReward = message.TryGetProperty("last_reward", out var rewardValue) &&
+                                         rewardValue.ValueKind == JsonValueKind.Number &&
                                          rewardValue.TryGetUInt64(out var reward)
                             ? reward
                             : 0UL;
@@ -3923,6 +3935,7 @@ public partial class MainWindow : Window
         {
             ApplyLanguage(Localizer.Instance.Language);
             UpdateAccountCards();
+            _ = StartAutoReconnectAccountsAsync();
         }, DispatcherPriority.Loaded);
     }
 

@@ -14,6 +14,15 @@ public sealed class ConnectRequest
     public string? CustomServerHost { get; init; }
 }
 
+public sealed class ReconnectRequest
+{
+    public string? Account { get; init; }
+    public bool? Enabled { get; init; }
+    public int? TimeoutSeconds { get; init; }
+    public int? Retries { get; init; }
+    public int? DuplicateLoginMinutes { get; init; }
+}
+
 public sealed class AccountEnabledRequest
 {
     public string? Account { get; init; }
@@ -82,6 +91,12 @@ public sealed class FarmSlotRequest
 {
     public string? Account { get; init; }
     public uint? SubType { get; init; }
+}
+
+public sealed class FarmMarchRecallRequest
+{
+    public string? Account { get; init; }
+    public ulong? MarchIndex { get; init; }
 }
 
 public sealed class TransportCapacityRequest

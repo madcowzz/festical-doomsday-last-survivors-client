@@ -8,6 +8,22 @@ source for choosing a currently free node.
 
 ## States (per slot)
 
+There are two related state views:
+
+- **Node target machine**: tracks search, dispatch confirmation, gathering and
+  node resolution through `0x278F`, `0x298D`, `0x2798` and the world entity
+  ledger. It owns the target and the dispatch outcome.
+- **Server march reconciliation**: tracks every live army in `0x278D MapData`,
+  keyed by `MarchEntityId` and `MarchIndex`. It owns whether the hero/army is
+  currently busy and is authoritative for dispatch availability and the live
+  account/chip snapshot.
+
+The node machine describes which target each slot holds. The server march
+snapshot describes what is actually out. A slot remains busy if any configured
+hero appears in an authoritative live march, including phases classified as
+`returning`, until `0x2794` or another conclusive removal evidence releases that
+march. Local timing estimates never override or prematurely clear this state.
+
 ```
                 dispatch                 0x278F error != 0            (conclusive)
    Idle ───────────────► Dispatched ────────────────► Blocked(backoff by error class)
@@ -126,24 +142,120 @@ return walk is never blocked on; the troops come home on the server's
 schedule while the account stays stopped. Re-saving an already-stopped plan
 recalls nothing (only the transition counts).
 
-**Auto Farm and Auto Bounty are mutually exclusive.** The two features drive
-the account around different maps over the same heroes/troops, so they must
-never run together: starting Auto Farm turns Auto Bounty off (its claimed
-formation is released to the farm), and starting Auto Bounty stops a running
-Auto Farm through the normal stop path (worker stop + fire-and-forget recall
-of every march), so the armies serve Bounty instead. The switch is enforced
-in the backend (`SetAutoFarmPlan`/`SetBountyAuto`), covering both frontends
-and the CLI; the panel state follows from the emitted `bounty_state` /
-`farm_status` events.
+**Auto Farm and Auto Bounty coexist when they use separate formations.**
+Bounty chooses its one-hero formation only from heroes that are not used by
+enabled Auto Farm slots or active/live marches, plus an owned troop stack with
+at least one unit. Availability is checked when the army is picked, not when a
+saved `bounty_auto_enabled` flag is restored. Starting or changing Auto Farm
+does not stop a running Bounty and Bounty does not stop Auto Farm. Bounty does
+not need to enter the Battle Royale instance to compete: once pairing succeeds
+the match runs server-side, `TempLeave` (or a fresh world `MapData` snapshot)
+returns the account to its world region, and Auto Farm keeps its world-map
+refresh and dispatches during the match. Auto Farm only pauses briefly while
+`BountyPhase.InBattle` and `_bountyLeftInstance` is still false (the region
+transition), not during `Registering` or `Pairing`. It does not replace
+`_farmRegionId`. See [bounty-lifecycle.md](bounty-lifecycle.md) for the full
+Bounty flow; panel state follows from `bounty_state` / `farm_status` events.
+
+## Server-authoritative march reconciliation
+
+The live march mechanism is not inferred from a node becoming free. It has four
+server sources:
+
+| Source | Meaning |
+|---|---|
+| `0x278D MapData` (`MsgGs2ClmapDataReply`) | Snapshot of all live marches. Supplies `MarchIndex`, `MarchEntityId`, target/type, hero composition, troops and position. This snapshot is the busy/availability authority. |
+| `0x2794 MarchRemoveNotice` | The server freed a specific `MarchIndex`. This is conclusive return evidence: it immediately clears the slot busy gate, outcome quarantine, target machine and walk-home cooldown. |
+| `0x380B StartMarchTimeDataNotice` | Supplies server `StartTime`/`EndTime` for a `MarchEntityId`. It replaces or updates the estimated busy bound and confirms the dispatch outcome if `0x278F` was missed. |
+| `0x2966` request / `0x2967` reply (`GetMarchTargetData`) | Queries target and collect details for a live march. The reply supplies target entity/type/config/position, remaining stock, server collect timing, speed and collection limits. It enriches the MapData snapshot and supplies start/end timing independently of `0x380B`. |
+
+### MapData adoption and reconciliation
+
+`0x278D` MapData is a server push and the normal snapshot source; the backend
+does not poll for it. It sends one one-shot `0x278C MapDataRequest` on world
+region entry as a fallback, skipping it when the startup push already delivered
+a fresh snapshot for that region. When the local view later becomes
+indeterminate — a rejected gathering march (for example `5014`, `5017` or
+`5043`), a missing create-march reply, a rejected `ViewMap`, or a `MapData`
+snapshot for another region while the account is on its world map — the backend
+sends one on-demand `0x278C MapDataRequest` for the current world region
+(coalesced by a short cooldown, never a periodic timer), so a fresh snapshot
+can reconcile live marches without reconnecting. `0x278C` has no request body;
+it is not sent while the account is still in the Battle Royale match region
+(`BountyPhase.InBattle` and not yet returned by `TempLeave`), and Bounty-region
+`0x278D` snapshots are ignored instead of overwriting the world snapshot.
+See [bounty-lifecycle.md](bounty-lifecycle.md).
+
+Every `0x278D` snapshot is filtered against recent server-removal evidence, then
+stored as the authoritative active-march list. The backend reconciles each march
+to a plan slot in this order:
+
+1. the existing `MarchEntityId → slot` tracking entry;
+2. the existing `MarchIndex → slot` / busy-entry mapping;
+3. a live target machine whose node entity matches `TargetId`;
+4. a unique plan-slot composition match (hero pair plus troop id/count);
+5. stop/entity evidence near a known node;
+6. adoption of an eligible node target when the march evidence is unambiguous.
+
+Unresolved external/manual marches remain visible in the snapshot and keep
+matching configured heroes busy. They do not have to belong to an Auto Farm slot.
+A new snapshot requests `0x2966` target data for each live march where possible,
+preferring `TargetId` and falling back to `MarchEntityId`. The snapshot itself
+remains sufficient to classify formation availability. The target-data request
+is retried approximately every 60 seconds while it is missing, pending too long,
+or does not yet have a valid future end time. `0x2967` stores the returned data
+by `MarchEntityId`, updates `_farmMarchTimes` and `_farmMarchTargetData`, and
+supplies resource stock/config/position for the panel. It also records the
+entity's server collect start/end timestamps and already-collected state.
+
+### March phase calculation
+
+An authoritative march has a UI phase derived in this order:
+
+1. `returning` if the `0x2794`/recall acknowledgement path marked it returning,
+   or if a server end time is already passed;
+2. `gathering` if server `StartTime <= now < EndTime`;
+3. `marching` if server `StartTime` is in the future;
+4. fallback to `gathering` for `TargetType == 5` data without timing, otherwise
+   `marching`.
+
+`0x380B` and `0x2967` both update the phase and server timing. When either carries
+a valid future end time, the local busy bound may be replaced by that server end
+time. The 0x2967 collect fields also provide the gathering interval and remaining
+stock used by the panel. An already-passed end time is conclusive return evidence
+and is reported as `returning` until 0x2794 removal reconciles it.
+
+### Slot release
+
+`0x2794 {MarchIndex}` is the primary home/release signal. It:
+
+- removes the march from `_farmActiveMarches`;
+- removes the mapped `MarchEntityId`, busy entry and target machine;
+- clears the slot outcome quarantine;
+- clears a `WalkHome` cooldown, while leaving a server rejection backoff intact;
+- wakes the worker and emits a fresh `farm_state`.
+
+The dispatch reply and `MarchIndex` mapping are retained across estimates and
+busy gates precisely so a later `0x2794` can always resolve the owning slot.
+A 0x2794 removal also supersedes stale node/estimate timing. It does not fire a
+new dispatch inside the handler; the normal worker pass may immediately
+re-dispatch when the plan is running and the heroes are free.
 
 ## The panel snapshot (`farm_state`)
 
 The Auto Farm window asks the backend for a `farm_state` snapshot when it opens
-(and re-renders on every `farm_status`). Each of the five slots reports its live
-state — `empty / marching / gathering / returning / blocked / cooldown / off` —
-plus the composition of the march it holds (heroes, vehicle, troop stack and
-count, target position), so the cards show *what is actually out* rather than
-what the plan hopes to send.
+(and re-renders on every `farm_status`). The snapshot contains:
+
+- `slots`: live state for each plan slot —
+  `empty / marching / gathering / returning / returned / recalling / blocked /
+  cooldown / off` — plus composition and target position;
+- `marches`: the reconciled MapData army list — `MarchIndex`,
+  `MarchEntityId`, `state`, target, position, timing/ETA, heroes and troops.
+
+The panel displays server march state, not just the slot's local node machine.
+The account card/Live chip counts the authoritative active `marches` array.
+A recalled or stopped march may remain visible until server removal; Start/Resume
+reconciles it instead of assuming it is already gone.
 
 ## The plan rules the panel mirrors
 
@@ -197,7 +309,12 @@ Heroes without an image use the fallback avatar.
    delta reports remaining == 0 the node is treated as free (depleted ⇒ conclusive);
    else the previous occupancy state is kept (a silent delta never flips occupancy).
    Config/level/stock keep "explicit wins, unknown never erases known".
-8. Error **5017** on `0x278F` means the server refuses the formation itself, and the
+8. `0x278D` MapData is authoritative for whether the configured hero is busy.
+   A matching hero in a live marching/gathering/returning march blocks allocation;
+   local cooldown or `BusyUntil` may not clear the server-marked busy state.
+   The slot becomes available only after MapData removal or `0x2794` conclusive
+   release for its march.
+9. Error **5017** on `0x278F` means the server refuses the formation itself, and the
    dominant live cause is: **one of the slot's heroes is already leading another
    march** — a manual march, or one sent before Auto Farm started. Verified live
    (2026-11-28, TestACC): the same node and troops are accepted with a free main hero
@@ -208,7 +325,7 @@ Heroes without an image use the fallback avatar.
    hero-overlap check between Auto Farm slots (`waiting_formation`) still prevents
    sharing a hero inside the plan; it just cannot cover marches the farm does not
    track.
-9. Error **5043** on `0x278F` is the busy-army class for the troops: the dispatch
+10. Error **5043** on `0x278F` is the busy-army class for the troops: the dispatch
    fired while the slot's army is still inside its previous march. Verified live
    (2026-11-29, the fullgether capture): the real client re-marches each of five
    nodes (717–14,635 units from the castle) minutes apart and is accepted every
@@ -334,6 +451,9 @@ verified live against the installed client (1.63):
   unknown-outcome quarantine and its ledger walk-home hold (a rejection
   backoff is left untouched). Live: 23 server releases consumed in a
   5.6-minute window, zero server rejections.
+- **`0x278D MapData`** — remains the current snapshot authority for hero/army
+  busy status. The snapshot reconciles live armies to slots and exposes the
+  separate `marches` array used by the panel and account chip.
 - **`0x380B StartMarchTimeDataNotice {MarchEntityId, StartTime, EndTime}`** —
   the server's own march end time replaces the estimated busy-until bound
   when it arrives (seconds or ms); an already-passed end time is treated as

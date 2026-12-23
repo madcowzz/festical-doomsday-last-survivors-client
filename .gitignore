@@ -28,3 +28,6 @@ accounts.json
 captured_f3.json
 *.bak
 tools/FesticalDoomsday.Cli/cache/
+
+# Local agent handoff
+.copilot/

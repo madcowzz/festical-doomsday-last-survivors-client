@@ -27,6 +27,8 @@ public sealed class BackendHost : IDisposable
     private readonly EventHub _events;
     private readonly object _stateLock = new();
     private readonly Dictionary<string, AccountConnectionState> _accounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsonElement> _farmStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TaskCompletionSource<JsonElement>> _farmStateWaiters = new(StringComparer.Ordinal);
     private bool _disposed;
 
     public BackendHost(IBackendSession session, EventHub events)
@@ -71,6 +73,59 @@ public sealed class BackendHost : IDisposable
             throw new BackendUnavailableException();
     }
 
+    public async Task<JsonElement?> RequestFarmStateAsync(string account, TimeSpan timeout)
+    {
+        lock (_stateLock)
+        {
+            if (_farmStates.TryGetValue(account, out var cached))
+            {
+                _ = TrySend(new { action = "farm_state", account });
+                return cached.Clone();
+            }
+        }
+
+        TaskCompletionSource<JsonElement> completion;
+        lock (_stateLock)
+        {
+            if (_farmStateWaiters.TryGetValue(account, out var existing))
+                completion = existing;
+            else
+            {
+                completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _farmStateWaiters.Add(account, completion);
+            }
+        }
+
+        if (!TrySend(new { action = "farm_state", account }))
+        {
+            lock (_stateLock)
+            {
+                if (_farmStateWaiters.TryGetValue(account, out var pending) && ReferenceEquals(pending, completion))
+                    _farmStateWaiters.Remove(account);
+            }
+            return null;
+        }
+
+        var completed = await Task.WhenAny(completion.Task, Task.Delay(timeout));
+        if (completed != completion.Task)
+        {
+            lock (_stateLock)
+            {
+                if (_farmStateWaiters.TryGetValue(account, out var pending) && ReferenceEquals(pending, completion))
+                    _farmStateWaiters.Remove(account);
+            }
+            return null;
+        }
+
+        return await completion.Task;
+    }
+
+    public JsonElement? GetFarmState(string account)
+    {
+        lock (_stateLock)
+            return _farmStates.TryGetValue(account, out var state) ? state.Clone() : null;
+    }
+
     public void ForgetAccount(string account)
     {
         lock (_stateLock)
@@ -94,7 +149,39 @@ public sealed class BackendHost : IDisposable
     private void OnEventReceived(string line)
     {
         UpdateConnectionState(line);
+        UpdateFarmState(line);
         _events.Publish(line);
+    }
+
+    private void UpdateFarmState(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("type", out var typeElement) ||
+                typeElement.GetString() != "farm_state" ||
+                !root.TryGetProperty("account", out var accountElement) ||
+                accountElement.ValueKind != JsonValueKind.String ||
+                accountElement.GetString() is not { } account ||
+                !root.TryGetProperty("data", out var dataElement))
+            {
+                return;
+            }
+
+            var snapshot = dataElement.Clone();
+            TaskCompletionSource<JsonElement>? waiter;
+            lock (_stateLock)
+            {
+                _farmStates[account] = snapshot;
+                _farmStateWaiters.Remove(account, out waiter);
+            }
+            waiter?.TrySetResult(snapshot);
+        }
+        catch (JsonException)
+        {
+        }
     }
 
     private void UpdateConnectionState(string line)

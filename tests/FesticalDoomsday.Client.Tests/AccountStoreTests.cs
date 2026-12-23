@@ -9,6 +9,41 @@ namespace FesticalDoomsday.Client.Tests;
 public class AccountStoreTests
 {
     [Fact]
+    public void AccountSession_PreservesAutoReconnectSettings()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """
+                {
+                  "device_id": "0123456789abcdef",
+                  "ls_request": {
+                    "account": 123,
+                    "web_session": "session",
+                    "udid": "udid"
+                  }
+                }
+                """);
+
+            var account = new AccountSession(path)
+            {
+                AutoReconnectEnabled = true,
+                AutoReconnectTimeoutSeconds = 37,
+                AutoReconnectRetries = 8
+            };
+            var reloaded = new AccountSession(path);
+
+            Assert.True(reloaded.AutoReconnectEnabled);
+            Assert.Equal(37, reloaded.AutoReconnectTimeoutSeconds);
+            Assert.Equal(8, reloaded.AutoReconnectRetries);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Save_AndLoad_PreserveRememberedCapturePaths()
     {
         var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

@@ -113,7 +113,7 @@ public class SectionFReproTests
             // have no SynchronizationContext installed, in which case
             // Localizer posts to a context captured by an earlier (dead)
             // test session and the language silently never changes.
-            main.Dispatcher.Invoke(() => Localizer.Instance.SetLanguage(true));
+            main.Dispatcher.Invoke(() => Localizer.Instance.SetLanguage("fa"));
             foreach (var (target, handlerType, _) in windows)
             {
                 InvokeHandlerOffThread(target, handlerType);
@@ -126,8 +126,8 @@ public class SectionFReproTests
         {
             foreach (var (_, _, window) in windows)
                 window.Close();
-            try { main.Dispatcher.Invoke(() => Localizer.Instance.SetLanguage(false)); }
-            catch (InvalidOperationException) { Localizer.Instance.SetLanguage(false); }
+            try { main.Dispatcher.Invoke(() => Localizer.Instance.SetLanguage("en")); }
+            catch (InvalidOperationException) { Localizer.Instance.SetLanguage("en"); }
         }
     }
 }

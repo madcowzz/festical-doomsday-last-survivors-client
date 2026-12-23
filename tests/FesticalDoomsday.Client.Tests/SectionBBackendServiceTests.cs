@@ -260,12 +260,40 @@ public class SectionBBackendServiceTests
     }
 
     [Fact]
-    public void StartingAutoFarm_TurnsAutoBountyOff()
+    public void ConfigureBountyPersistent_RestoresSavedEnabledState()
+    {
+        var account = NewAccount();
+        var temporaryDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(temporaryDirectory);
+        var capturePath = System.IO.Path.Combine(temporaryDirectory, "account.json");
+        try
+        {
+            System.IO.File.WriteAllText(capturePath, "{\"bounty_auto_enabled\":true}");
+
+            Invoke(account, "ConfigureBountyPersistent", capturePath);
+
+            Assert.True((bool)GetField(account, "_bountyAuto")!);
+        }
+        finally
+        {
+            Shutdown(account);
+            System.IO.Directory.Delete(temporaryDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void StartingAutoFarm_DoesNotStopBountyBeforeArmySelection()
     {
         var account = NewAccount();
         try
         {
             SetField(account, "_bountyAuto", true);
+            SetField(account, "_bountyArmy", new EatChickenArmy
+            {
+                HeroId = 42,
+                TroopId = 7,
+                TroopCount = 1
+            });
 
             Invoke(account, "SetAutoFarmPlan", PlanElement("""
                 {"enabled":true,"slot_limit":5,"slots":[
@@ -273,9 +301,8 @@ public class SectionBBackendServiceTests
                    "hero1":42,"vehicle_id":0,"troop_id":7,"troop_count":20,"target_percent":100}]}
                 """));
 
-            // The two features drive different maps over the same
-            // heroes/troops, so they must never run at once.
-            Assert.False((bool)GetField(account, "_bountyAuto")!);
+            // The plan is applied first; Bounty chooses a free hero in its own tick.
+            Assert.True((bool)GetField(account, "_bountyAuto")!);
         }
         finally
         {
@@ -284,17 +311,89 @@ public class SectionBBackendServiceTests
     }
 
     [Fact]
-    public void StartingAutoBounty_StopsRunningAutoFarm()
+    public void StartingAutoBounty_DoesNotStopFarmWithFreeFormation()
     {
         var account = NewAccount();
         try
         {
+            SetField(account, "_heroes", new List<HeroRecord>
+            {
+                new() { Id = 42, Level = 10 },
+                new() { Id = 43, Level = 9 }
+            });
+            SetField(account, "_troops", new List<TroopRecord>
+            {
+                new() { Id = 7, Count = 20 },
+                new() { Id = 8, Count = 30 }
+            });
             SetField(account, "_farmPlan", EnabledPlan());
 
             Invoke(account, "SetBountyAuto", true);
 
+            Assert.True((bool)GetField(account, "_bountyAuto")!);
             var plan = (AutoFarmPlanPayload)GetField(account, "_farmPlan")!;
-            Assert.False(plan.Enabled);
+            Assert.True(plan.Enabled);
+        }
+        finally
+        {
+            Shutdown(account);
+        }
+    }
+
+    [Fact]
+    public void StartingAutoBounty_KeepsFarmRunningWithoutFreeFormation()
+    {
+        var account = NewAccount();
+        try
+        {
+            SetField(account, "_heroes", new List<HeroRecord>
+            {
+                new() { Id = 42, Level = 10 }
+            });
+            SetField(account, "_troops", new List<TroopRecord>
+            {
+                new() { Id = 7, Count = 20 }
+            });
+            SetField(account, "_farmPlan", EnabledPlan());
+
+            Invoke(account, "SetBountyAuto", true);
+
+            // Availability is checked when picking the Bounty formation, not on enable.
+            Assert.True((bool)GetField(account, "_bountyAuto")!);
+            var plan = (AutoFarmPlanPayload)GetField(account, "_farmPlan")!;
+            Assert.True(plan.Enabled);
+        }
+        finally
+        {
+            Shutdown(account);
+        }
+    }
+
+    [Fact]
+    public void StartingAutoFarm_DoesNotStopBountyItKeepsItRunning()
+    {
+        var account = NewAccount();
+        try
+        {
+            SetField(account, "_heroes", new List<HeroRecord>
+            {
+                new() { Id = 42, Level = 10 },
+                new() { Id = 43, Level = 9 }
+            });
+            SetField(account, "_troops", new List<TroopRecord>
+            {
+                new() { Id = 7, Count = 20 },
+                new() { Id = 8, Count = 30 }
+            });
+            Invoke(account, "SetBountyAuto", true);
+
+            Invoke(account, "SetAutoFarmPlan", PlanElement("""
+                {"enabled":true,"slot_limit":5,"slots":[
+                  {"index":0,"enabled":true,"resource":1,"node_level":1,
+                   "hero1":43,"troop_id":8,"troop_count":20,"target_percent":100}]}
+                """));
+
+            Assert.True((bool)GetField(account, "_bountyAuto")!);
         }
         finally
         {

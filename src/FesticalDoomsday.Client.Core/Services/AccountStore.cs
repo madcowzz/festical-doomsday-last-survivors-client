@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FesticalDoomsday.Client.Models;
@@ -39,7 +40,7 @@ public sealed class AccountStore
     {
         if (!File.Exists(path))
             throw new FileNotFoundException("Account JSON file was not found.", path);
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        using var document = JsonDocument.Parse(ReadAccountJsonText(path));
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("This JSON does not contain the required game login capture.");
@@ -158,7 +159,7 @@ public sealed class AccountStore
         stream.Flush(flushToDisk: true);
     }
 
-    private static void WriteTextAtomic(string path, string text)
+    private static void WriteTextAtomic(string path, string text, bool userOnly = false)
     {
         path = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(path);
@@ -167,7 +168,7 @@ public sealed class AccountStore
         var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            WriteAllTextDurable(temporaryPath, text);
+            WriteAllTextDurable(temporaryPath, text, userOnly);
             File.Move(temporaryPath, path, overwrite: true);
         }
         catch
@@ -175,6 +176,190 @@ public sealed class AccountStore
             if (File.Exists(temporaryPath))
                 File.Delete(temporaryPath);
             throw;
+        }
+    }
+
+    private static readonly ConcurrentDictionary<string, object> AccountJsonLocks = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Read-modify-write an account JSON under one lock per file, keeping a
+    /// valid preventive <c>.bak</c> and replacing the file atomically. Repairs
+    /// the known trailing-root-brace corruption and falls back to the backup
+    /// when the live file cannot be parsed.
+    /// </summary>
+    public static bool TryUpdateAccountJson(string path, Action<JsonObject> mutate, bool createIfMissing = false)
+    {
+        var fullPath = Path.GetFullPath(path);
+        lock (AccountJsonLocks.GetOrAdd(fullPath, _ => new object()))
+        {
+            JsonObject root;
+            string? baselineText = null;
+            var exists = File.Exists(fullPath);
+            if (!exists)
+            {
+                if (!createIfMissing)
+                    return false;
+                root = new JsonObject();
+            }
+            else
+            {
+                try
+                {
+                    var raw = File.ReadAllText(fullPath);
+                    if (TryParseAccountObject(raw, out var parsed, out var repairedText))
+                    {
+                        root = parsed;
+                        baselineText = repairedText;
+                    }
+                    else if (TryLoadBackupAccountObject(fullPath, out var backupRoot, out var backupText))
+                    {
+                        root = backupRoot;
+                        baselineText = backupText;
+                        PreserveCorruptAccountFile(fullPath, raw);
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    return false;
+                }
+            }
+
+            mutate(root);
+            try
+            {
+                var output = root.ToJsonString(WriteOptions);
+                if (baselineText is not null)
+                    WriteTextAtomic(fullPath + ".bak", baselineText, userOnly: true);
+                WriteTextAtomic(fullPath, output, userOnly: true);
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads an account JSON, repairing the known trailing-root-brace
+    /// corruption in place and falling back to the last valid <c>.bak</c>
+    /// before surfacing a parse error.
+    /// </summary>
+    public static string ReadAccountJsonText(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        lock (AccountJsonLocks.GetOrAdd(fullPath, _ => new object()))
+        {
+            var raw = File.ReadAllText(fullPath);
+            if (TryParseAccountObject(raw, out _, out var validText))
+            {
+                if (!string.Equals(validText, raw, StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        WriteTextAtomic(fullPath + ".bak", validText, userOnly: true);
+                        WriteTextAtomic(fullPath, validText, userOnly: true);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+                    {
+                    }
+                }
+                return validText;
+            }
+
+            if (TryLoadBackupAccountObject(fullPath, out _, out var backupText))
+            {
+                PreserveCorruptAccountFile(fullPath, raw);
+                try
+                {
+                    WriteTextAtomic(fullPath, backupText, userOnly: true);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                }
+                return backupText;
+            }
+
+            throw new JsonException("Account JSON could not be parsed and no valid .bak is available.");
+        }
+    }
+
+    private static bool TryParseAccountObject(string text, out JsonObject root, out string validText)
+    {
+        if (TryParseJsonObject(text, out var parsed))
+        {
+            root = parsed;
+            validText = text;
+            return true;
+        }
+
+        // Older non-atomic writes could leave extra root closing braces at EOF.
+        // Peel only trailing braces and only while parsing still fails.
+        var trimmed = text.TrimEnd();
+        for (var attempt = 0; attempt < 4 && trimmed.EndsWith('}'); attempt++)
+        {
+            trimmed = trimmed[..^1].TrimEnd();
+            if (TryParseJsonObject(trimmed, out parsed))
+            {
+                root = parsed;
+                validText = trimmed;
+                return true;
+            }
+        }
+
+        root = null!;
+        validText = string.Empty;
+        return false;
+    }
+
+    private static bool TryParseJsonObject(string text, out JsonObject root)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is JsonObject parsed)
+            {
+                root = parsed;
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        root = null!;
+        return false;
+    }
+
+    private static bool TryLoadBackupAccountObject(string fullPath, out JsonObject root, out string validText)
+    {
+        var backupPath = fullPath + ".bak";
+        try
+        {
+            if (File.Exists(backupPath) &&
+                TryParseAccountObject(File.ReadAllText(backupPath), out root, out validText))
+                return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+        root = null!;
+        validText = string.Empty;
+        return false;
+    }
+
+    private static void PreserveCorruptAccountFile(string fullPath, string raw)
+    {
+        try
+        {
+            var quarantinePath = fullPath + ".corrupt-" +
+                DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
+            WriteTextAtomic(quarantinePath, raw, userOnly: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
         }
     }
 
@@ -186,7 +371,7 @@ public sealed class AccountStore
         {
             try
             {
-                using var document = JsonDocument.Parse(File.ReadAllText(account.CapturePath));
+                using var document = JsonDocument.Parse(ReadAccountJsonText(account.CapturePath));
                 if (document.RootElement.ValueKind == JsonValueKind.Object &&
                     document.RootElement.TryGetProperty("device_id", out var deviceId) &&
                     deviceId.ValueKind == JsonValueKind.String &&
@@ -239,31 +424,19 @@ public sealed class AccountStore
     public static string AssignRandomDeviceId(string path, HashSet<string> assignedIds)
     {
         SweepStaleTemporaryFiles(path);
-        var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
-                   ?? throw new InvalidDataException("Account JSON root must be an object.");
-        string deviceId;
-        do
+        var deviceId = string.Empty;
+        var saved = TryUpdateAccountJson(path, root =>
         {
-            deviceId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(20))
-                .ToLowerInvariant();
-        } while (assignedIds.Contains(deviceId));
-
-        root["device_id"] = deviceId;
-        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            // The temp file holds live credentials: owner-only on Unix, and
-            // flushed to disk before the swap.
-            WriteAllTextDurable(temporaryPath, root.ToJsonString(WriteOptions), userOnly: true);
-            File.Move(temporaryPath, path, overwrite: true);
-            assignedIds.Add(deviceId);
-            return deviceId;
-        }
-        catch
-        {
-            if (File.Exists(temporaryPath))
-                File.Delete(temporaryPath);
-            throw;
-        }
+            do
+            {
+                deviceId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(20))
+                    .ToLowerInvariant();
+            } while (assignedIds.Contains(deviceId));
+            root["device_id"] = deviceId;
+        });
+        if (!saved)
+            throw new InvalidDataException("Account JSON root must be an object.");
+        assignedIds.Add(deviceId);
+        return deviceId;
     }
 }

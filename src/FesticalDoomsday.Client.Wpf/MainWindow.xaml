@@ -137,7 +137,7 @@
                             <Border x:Name="BountyChip" Visibility="Collapsed" Background="{StaticResource SurfaceBrush}"
                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="999"
                                     Padding="9,4" Margin="0,0,6,0">
-                                <TextBlock Text="{Binding BountyChipText}" ToolTip="{Binding BountyChipTip}" FontSize="10" FontWeight="Bold" />
+                                <TextBlock x:Name="BountyChipText" Text="{Binding BountyChipText}" ToolTip="{Binding BountyChipTip}" FontSize="10" FontWeight="Bold" />
                             </Border>
                             <Border x:Name="RefineryChip" Background="#0C1713"
                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="999"
@@ -176,6 +176,12 @@
                 </DataTrigger>
                 <DataTrigger Binding="{Binding BountyOn}" Value="True">
                     <Setter TargetName="BountyChip" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding BountyInBattle}" Value="True">
+                    <Setter TargetName="BountyChip" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="BountyChip" Property="Background" Value="#F4C542" />
+                    <Setter TargetName="BountyChip" Property="BorderBrush" Value="#D7A900" />
+                    <Setter TargetName="BountyChipText" Property="Foreground" Value="#1F1A08" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding BountyUnavailable}" Value="True">
                     <Setter TargetName="BountyChip" Property="Visibility" Value="Visible" />

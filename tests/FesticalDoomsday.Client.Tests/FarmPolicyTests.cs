@@ -6,6 +6,18 @@ namespace FesticalDoomsday.Client.Tests;
 public class FarmPolicyTests
 {
     [Fact]
+    public void SlotHeroesBusy_DetectsAnyConfiguredHeroInActiveMarch()
+    {
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 20, 30));
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 30, 10));
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 0, 10, 0));
+        // A returning MapData entry still occupies the hero; it becomes free
+        // only when the server removes or reports the march home.
+        Assert.True(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 20, 30));
+        Assert.False(FarmHeroAssignmentPolicy.SlotHeroesBusy(10, 20, 30, 40));
+    }
+
+    [Fact]
     public void ArmySelection_UsesRemainingStackWithoutMarchCapacityLimit()
     {
         var slots = new[]
@@ -123,9 +135,18 @@ public class FarmPolicyTests
         // 5 s after activation: inside the arrival grace, not conclusive.
         Assert.Equal(FarmTargetVerdict.StillActive,
             machine.ObserveNode(free, sentAt.AddSeconds(15), FarmTargetDurations.Default));
-        // 25 s after activation: the march really left the node.
-        Assert.Equal(FarmTargetVerdict.Returned,
+        // A bare free sync remains inconclusive. Only remaining == 0,
+        // node removal/eviction, collect, home-stop or MarchRemove may conclude.
+        Assert.Equal(FarmTargetVerdict.StillActive,
             machine.ObserveNode(free, sentAt.AddSeconds(35), FarmTargetDurations.Default));
+        Assert.Equal(FarmTargetVerdict.EnteredReturning,
+            machine.ObserveNode(new WorldEntity
+            {
+                EntityId = 42,
+                Kind = 103,
+                IsOccupied = true,
+                RemainingResource = 0
+            }, sentAt.AddSeconds(40), FarmTargetDurations.Default));
     }
 
     [Fact]

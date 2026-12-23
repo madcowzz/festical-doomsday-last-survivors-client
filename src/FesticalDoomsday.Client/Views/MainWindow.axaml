@@ -88,6 +88,9 @@
                         <MenuItem Header="{loc:Loc Key=ActionConnect}" Click="Connect_Click" />
                         <MenuItem Header="{loc:Loc Key=DialogDisconnect}" Click="DisconnectAll_Click" />
                         <Separator />
+                        <MenuItem Header="{loc:Loc Key=MenuEnableAutoReconnect}" Click="EnableAutoReconnectMenu_Click" />
+                        <MenuItem Header="{loc:Loc Key=MenuDisableAutoReconnect}" Click="DisableAutoReconnectMenu_Click" />
+                        <Separator />
                         <MenuItem Header="{loc:Loc Key=MenuAssignGroup}" Click="AssignSelectedMenu_Click" />
                         <MenuItem Header="{loc:Loc Key=MenuRemoveGroup}" Click="RemoveSelectedGroupMenu_Click" />
                         <Separator />
@@ -120,14 +123,6 @@
                         <Separator />
                         <MenuItem Header="{loc:Loc Key=MenuEnableAllianceTechnology}" Click="EnableAllianceTechMenu_Click" />
                         <MenuItem Header="{loc:Loc Key=MenuDisableAllianceTechnology}" Click="DisableAllianceTechMenu_Click" />
-                    </MenuItem>
-                    <MenuItem x:Name="AutoConnectMenuItem" Header="{loc:Loc Key=MenuAutoConnect}">
-                        <MenuItem x:Name="AutoConnectOnMenuItem" Header="{loc:Loc Key=AutoFarmSlotOn}"
-                                  ToggleType="Radio" GroupName="AutoConnect"
-                                  Click="AutoConnectOn_Click" />
-                        <MenuItem x:Name="AutoConnectOffMenuItem" Header="{loc:Loc Key=AutoFarmSlotOff}"
-                                  ToggleType="Radio" GroupName="AutoConnect" IsChecked="True"
-                                  Click="AutoConnectOff_Click" />
                     </MenuItem>
                 </MenuItem>
             </Menu>
@@ -464,6 +459,7 @@
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <Border Classes="bountyChip"
                                                     Classes.on="{Binding BountyOn}"
+                                                    Classes.in_battle="{Binding BountyInBattle}"
                                                     Classes.unavailable="{Binding BountyUnavailable}"
                                                     ToolTip.Tip="{Binding BountyChipTip}">
                                                 <StackPanel Orientation="Horizontal" Spacing="5">
@@ -481,7 +477,9 @@
                                                     Classes.ready="{Binding FarmReady}"
                                                     Classes.missing="{Binding FarmNotReady}"
                                                     Classes.running="{Binding FarmRunning}"
+                                                    Classes.offline="{Binding FarmOffline}"
                                                     Tag="{Binding}" Cursor="Hand"
+                                                    IsEnabled="{Binding IsConnected}"
                                                     PointerPressed="AutoFarmChip_Pressed"
                                                     ToolTip.Tip="{Binding FarmChipTip}"
                                                     AutomationProperties.Name="{loc:Loc Key=AutoFarmTitle}">

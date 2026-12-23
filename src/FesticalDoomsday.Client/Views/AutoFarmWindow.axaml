@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="clr-namespace:FesticalDoomsday.Client.Models;assembly=FesticalDoomsday.Client.Core"
         xmlns:loc="clr-namespace:FesticalDoomsday.Client.Services;assembly=FesticalDoomsdayClient"
-        x:Class="FesticalDoomsday.Client.Views.AutoFarmWindow"
+        x:Class="FesticalDoomsday.Client.Views.AutoFarmSettingsWindow"
         x:DataType="models:AccountSession"
         Title="{loc:Loc Key=AutoFarmTitle}"
         Width="780" Height="920"
@@ -135,8 +135,15 @@
                 BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                 CornerRadius="14" Padding="14,11">
             <Grid ColumnDefinitions="*,10,Auto">
-                <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap"
-                           FontSize="12" Foreground="{StaticResource MutedStrongBrush}" />
+                <Grid Grid.Column="0" ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" x:Name="StatusText" IsVisible="False" VerticalAlignment="Center" TextWrapping="Wrap"
+                               FontSize="12" Foreground="{StaticResource MutedStrongBrush}" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock x:Name="FarmRunningLabel" VerticalAlignment="Center" />
+                        <ToggleSwitch x:Name="FarmRunningSwitch" IsCheckedChanged="OnFarmRunningChanged"
+                                      OffContent="" OnContent="" />
+                    </StackPanel>
+                </Grid>
                 <Button Grid.Column="2" x:Name="SaveButton" MinWidth="140" Click="Save_Click"
                         AutomationProperties.Name="{loc:Loc Key=AutoFarmSave}" />
             </Grid>

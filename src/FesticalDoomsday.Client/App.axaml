@@ -615,6 +615,13 @@
         <Style Selector="Border.bountyChip.on TextBlock">
             <Setter Property="Foreground" Value="{StaticResource AccentLightTextBrush}" />
         </Style>
+        <Style Selector="Border.bountyChip.in_battle">
+            <Setter Property="Background" Value="#F4C542" />
+            <Setter Property="BorderBrush" Value="#D7A900" />
+        </Style>
+        <Style Selector="Border.bountyChip.in_battle TextBlock">
+            <Setter Property="Foreground" Value="#1F1A08" />
+        </Style>
         <Style Selector="Border.bountyChip.unavailable">
             <Setter Property="Background" Value="{StaticResource DangerBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource DangerLineBrush}" />
@@ -710,6 +717,15 @@
         </Style>
         <Style Selector="Border.farmChip.running TextBlock">
             <Setter Property="Foreground" Value="{StaticResource AccentTextBrush}" />
+        </Style>
+        <Style Selector="Border.farmChip.offline">
+            <Setter Property="Background" Value="#0C1713" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="Opacity" Value="0.55" />
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+        <Style Selector="Border.farmChip.offline TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource MutedStrongBrush}" />
         </Style>
 
         <!-- ===== the four bag resources of the card ===== -->

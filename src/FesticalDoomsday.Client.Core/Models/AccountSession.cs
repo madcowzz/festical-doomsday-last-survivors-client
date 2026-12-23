@@ -43,6 +43,10 @@ public sealed class AccountSession : INotifyPropertyChanged
     private string _allianceHelpMode = "human";
     private bool _bountyAutoEnabled;
     private bool _refineryAutoEnabled;
+    private bool _autoReconnectEnabled;
+    private int _autoReconnectTimeoutSeconds = 10;
+    private int _autoReconnectRetries = 5;
+    private int _duplicateLoginReconnectMinutes;
     private string _customName = string.Empty;
     private string _accountId = string.Empty;
     private bool _playerKnown;
@@ -70,7 +74,7 @@ public sealed class AccountSession : INotifyPropertyChanged
         CapturePath = capturePath;
         try
         {
-            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(capturePath));
+            using var document = System.Text.Json.JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
             if (document.RootElement.TryGetProperty("festical_status", out var status) &&
                 status.ValueKind == System.Text.Json.JsonValueKind.String)
             {
@@ -117,6 +121,17 @@ public sealed class AccountSession : INotifyPropertyChanged
                                  bountyAuto.ValueKind == System.Text.Json.JsonValueKind.True;
             _refineryAutoEnabled = document.RootElement.TryGetProperty("refinery_auto_enabled", out var refineryAuto) &&
                                    refineryAuto.ValueKind == System.Text.Json.JsonValueKind.True;
+            _autoReconnectEnabled = document.RootElement.TryGetProperty("auto_reconnect_enabled", out var autoReconnect) &&
+                                    autoReconnect.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (document.RootElement.TryGetProperty("auto_reconnect_timeout_seconds", out var timeout) &&
+                timeout.ValueKind == System.Text.Json.JsonValueKind.Number && timeout.TryGetInt32(out var timeoutValue))
+                _autoReconnectTimeoutSeconds = Math.Clamp(timeoutValue, 1, 300);
+            if (document.RootElement.TryGetProperty("auto_reconnect_retries", out var retries) &&
+                retries.ValueKind == System.Text.Json.JsonValueKind.Number && retries.TryGetInt32(out var retryValue))
+                _autoReconnectRetries = Math.Clamp(retryValue, 1, 20);
+            if (document.RootElement.TryGetProperty("auto_reconnect_duplicate_login_minutes", out var duplicateLogin) &&
+                duplicateLogin.ValueKind == System.Text.Json.JsonValueKind.Number && duplicateLogin.TryGetInt32(out var duplicateValue))
+                _duplicateLoginReconnectMinutes = Math.Clamp(duplicateValue, 0, 1440);
         }
         catch
         {
@@ -173,8 +188,16 @@ public sealed class AccountSession : INotifyPropertyChanged
         get => _isConnected;
         set
         {
-            if (Set(ref _isConnected, value) && !value)
+            if (Set(ref _isConnected, value))
             {
+                Raise(nameof(FarmReady));
+                Raise(nameof(FarmNotReady));
+                Raise(nameof(FarmOffline));
+                Raise(nameof(FarmChipText));
+                Raise(nameof(FarmChipTip));
+                if (value)
+                    return;
+
                 FarmRunning = false;
                 CityGrowthEnabled = false;
                 GrowUpEnabled = false;
@@ -245,13 +268,11 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["custom_server_host"] = CustomServerHost;
-            root["use_custom_server"] = UseCustomServer;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["custom_server_host"] = CustomServerHost;
+                root["use_custom_server"] = UseCustomServer;
+            });
         }
         catch
         {
@@ -263,15 +284,13 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            if (string.IsNullOrEmpty(CustomName))
-                root.Remove("custom_name");
-            else
-                root["custom_name"] = CustomName;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                if (string.IsNullOrEmpty(CustomName))
+                    root.Remove("custom_name");
+                else
+                    root["custom_name"] = CustomName;
+            });
         }
         catch
         {
@@ -311,18 +330,63 @@ public sealed class AccountSession : INotifyPropertyChanged
         }
     }
 
+    public bool AutoReconnectEnabled
+    {
+        get => _autoReconnectEnabled;
+        set
+        {
+            if (Set(ref _autoReconnectEnabled, value))
+                PersistPerAccountAutomation();
+        }
+    }
+
+    public int AutoReconnectTimeoutSeconds
+    {
+        get => _autoReconnectTimeoutSeconds;
+        set
+        {
+            var next = Math.Clamp(value, 1, 300);
+            if (Set(ref _autoReconnectTimeoutSeconds, next))
+                PersistPerAccountAutomation();
+        }
+    }
+
+    public int AutoReconnectRetries
+    {
+        get => _autoReconnectRetries;
+        set
+        {
+            var next = Math.Clamp(value, 1, 20);
+            if (Set(ref _autoReconnectRetries, next))
+                PersistPerAccountAutomation();
+        }
+    }
+
+    public int DuplicateLoginReconnectMinutes
+    {
+        get => _duplicateLoginReconnectMinutes;
+        set
+        {
+            var next = Math.Clamp(value, 0, 1440);
+            if (Set(ref _duplicateLoginReconnectMinutes, next))
+                PersistPerAccountAutomation();
+        }
+    }
+
     public void PersistPerAccountAutomation()
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["alliance_help_mode"] = AllianceHelpMode;
-            root["bounty_auto_enabled"] = BountyAutoEnabled;
-            root["refinery_auto_enabled"] = RefineryAutoEnabled;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["alliance_help_mode"] = AllianceHelpMode;
+                root["bounty_auto_enabled"] = BountyAutoEnabled;
+                root["refinery_auto_enabled"] = RefineryAutoEnabled;
+                root["auto_reconnect_enabled"] = AutoReconnectEnabled;
+                root["auto_reconnect_timeout_seconds"] = AutoReconnectTimeoutSeconds;
+                root["auto_reconnect_retries"] = AutoReconnectRetries;
+                root["auto_reconnect_duplicate_login_minutes"] = DuplicateLoginReconnectMinutes;
+            });
         }
         catch
         {
@@ -365,15 +429,13 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            if (string.IsNullOrEmpty(_loginStatus))
-                root.Remove("festical_status");
-            else
-                root["festical_status"] = _loginStatus;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                if (string.IsNullOrEmpty(_loginStatus))
+                    root.Remove("festical_status");
+                else
+                    root["festical_status"] = _loginStatus;
+            });
         }
         catch
         {
@@ -429,10 +491,27 @@ public sealed class AccountSession : INotifyPropertyChanged
 
     /// <summary>True while no saved army list is ready (the card chip stands red).</summary>
     public bool FarmNotReady => !FarmReady;
+    public bool FarmOffline => !IsConnected;
 
-    /// <summary>The card chip text: running, ready (green) or not ready (red).</summary>
+    /// <summary>Number of authoritative active/returning marches in the latest farm snapshot.</summary>
+    private int _activeFarmMarchCount;
+
+    public int ActiveFarmMarchCount
+    {
+        get => _activeFarmMarchCount;
+        set
+        {
+            if (Set(ref _activeFarmMarchCount, Math.Max(0, value)))
+            {
+                Raise(nameof(FarmChipText));
+                Raise(nameof(FarmChipTip));
+            }
+        }
+    }
+
+    /// <summary>The card chip text: running with an active march count, ready (green) or not ready (red).</summary>
     public string FarmChipText => FarmRunning
-        ? Localizer.Instance["AutoFarmChipRunning"]
+        ? Localizer.Instance.Format("FarmingOutCount", ActiveFarmMarchCount)
         : FarmReady
             ? Localizer.Instance["AutoFarmReady"]
             : Localizer.Instance["AutoFarmNotReady"];
@@ -612,12 +691,10 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["account_group"] = AccountGroup;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["account_group"] = AccountGroup;
+            });
         }
         catch
         {
@@ -631,14 +708,12 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["guild_known"] = GuildKnown;
-            root["in_guild"] = InGuild;
-            root["guild_name"] = GuildName;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["guild_known"] = GuildKnown;
+                root["in_guild"] = InGuild;
+                root["guild_name"] = GuildName;
+            });
         }
         catch
         {
@@ -897,6 +972,7 @@ public sealed class AccountSession : INotifyPropertyChanged
                 return;
             Raise(nameof(BountyChipText));
             Raise(nameof(BountyOn));
+            Raise(nameof(BountyInBattle));
             Raise(nameof(BountyUnavailable));
             Raise(nameof(BountyChipTip));
         }
@@ -904,10 +980,12 @@ public sealed class AccountSession : INotifyPropertyChanged
 
     public bool BountyOn => _bountyMode == "on";
 
+    public bool BountyInBattle => _bountyMode == "in_battle";
+
     public bool BountyUnavailable => _bountyMode == "unavailable";
 
-    public string BountyChipText => BountyOn
-        ? Localizer.Instance["BountyOn"]
+    public string BountyChipText => BountyOn || BountyInBattle
+        ? "Bounty"
         : Localizer.Instance["BountyOff"];
 
     public string BountyChipTip => BountyUnavailable

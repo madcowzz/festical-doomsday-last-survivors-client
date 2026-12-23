@@ -96,7 +96,7 @@ public class SectionEAvaloniaTests
                 Assert.Equal(
                     $"Game v{GpcLogin.GameVersion}",
                     window.FindControl<TextBlock>("GameVersionBadgeText")?.Text);
-                window.ApplyLanguage(true);
+                window.ApplyLanguage("fa");
                 Assert.Equal(
                     $"بازی v{GpcLogin.GameVersion}",
                     window.FindControl<TextBlock>("GameVersionBadgeText")?.Text);
@@ -220,7 +220,7 @@ public class SectionEAvaloniaTests
     {
         RunOnUi(() =>
         {
-            Localizer.Instance.SetLanguage(false);
+            Localizer.Instance.SetLanguage("en");
             var account = new AccountSession("account.json");
             var window = new BagWindow(account);
             window.Show();
@@ -230,7 +230,7 @@ public class SectionEAvaloniaTests
                 Exception? failure = null;
                 var thread = new Thread(() =>
                 {
-                    try { Localizer.Instance.SetLanguage(true); }
+                    try { Localizer.Instance.SetLanguage("fa"); }
                     catch (Exception ex) { failure = ex; }
                 });
                 thread.Start();
@@ -249,7 +249,7 @@ public class SectionEAvaloniaTests
             }
             finally
             {
-                Localizer.Instance.SetLanguage(false);
+                Localizer.Instance.SetLanguage("en");
                 window.Close();
             }
         });

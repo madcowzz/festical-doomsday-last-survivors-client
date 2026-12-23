@@ -88,6 +88,7 @@ OpenAPI: `GET /api/v1/openapi.json`.
 | Remove account | `DELETE /api/v1/accounts?account=path` | — | `remove` |
 | Connect | `POST /api/v1/accounts/connect` | `{ "account", "capturePath"?, "customServerHost"? }` | `connect` |
 | Disconnect | `POST /api/v1/accounts/disconnect` | `{ "account" }` | `disconnect` |
+| Per-account Auto Reconnect | `POST /api/v1/accounts/reconnect` | `{ "account", "enabled", "timeoutSeconds"?, "retries"?, "duplicateLoginMinutes"? }` | `configure_auto_reconnect` |
 | Bag | `POST /api/v1/accounts/bag` | `{ "account" }` | `bag_items` |
 | Use item | `POST /api/v1/accounts/items/use` | `{ "account", "itemId", "count" }` | `item_use` |
 | Statistics | `POST /api/v1/accounts/statistics` | `{ "account" }` | `account_stats` |
@@ -101,12 +102,16 @@ OpenAPI: `GET /api/v1/openapi.json`.
 | Alliance help mode | `POST /api/v1/accounts/alliance/help-mode` | `{ "account", "mode": "human|fast|instant|disabled" }` | `alliance_help_mode` |
 | Alliance tech status | `POST /api/v1/accounts/alliance/technology/status` | `{ "account" }` | `alliance_tech_status` |
 | Alliance tech donate | `POST /api/v1/accounts/alliance/technology/donate` | `{ "account", "count"? }` | `alliance_tech_donate` |
-| Fleet Auto Connect | `POST /api/v1/automation/auto-connect` | `{ "enabled" }` | `auto_connect_set` |
+| Fleet Auto Connect (legacy compatibility) | `POST /api/v1/automation/auto-connect` | `{ "enabled" }` | `auto_connect_set` |
 | Fleet reward collection | `POST /api/v1/automation/rewards/collect` | `{ "enabled" }` | `gift_collect_set` |
 | Fleet alliance tech | `POST /api/v1/automation/alliance-tech` | `{ "enabled" }` | `alliance_tech_set` |
 | Auto Farm plan | `POST /api/v1/accounts/farm/plan` | `{ "account", "plan": { ... } }` | `farm_plan` |
 | Auto Farm state | `POST /api/v1/accounts/farm/state` | `{ "account" }` | `farm_state` |
-| Auto Farm recall/resume | `POST /api/v1/accounts/farm/{recall,resume}` | `{ "account", "subType"? }` | `farm_recall` / `farm_resume` |
+| Active/returning marches | `GET /api/v1/accounts/farm/marches?account=...` | Account JSON path query | — |
+| Recall march by index | `POST /api/v1/accounts/farm/march/recall` | `{ "account", "marchIndex" }` | `farm_recall_march` |
+| Recall all marches | `POST /api/v1/accounts/farm/marches/recall-all` | `{ "account" }` | `farm_recall_all` |
+| Recall Auto Farm slot/all | `POST /api/v1/accounts/farm/recall` | `{ "account", "subType"? }` | `farm_recall` |
+| Resume Auto Farm slot/all | `POST /api/v1/accounts/farm/resume` | `{ "account", "subType"? }` | `farm_resume` |
 | Auto Bounty | `POST /api/v1/accounts/bounty/auto` | `{ "account", "enabled" }` | `bounty_auto` |
 | Bounty spin | `POST /api/v1/accounts/bounty/spin` | `{ "account", "enabled" }` | `bounty_spin` |
 | Refinery start/query | `POST /api/v1/accounts/refinery/{start,query}` | `{ "account", "mode"? }` | `refinery_start` / `refinery_query` |
@@ -120,6 +125,102 @@ OpenAPI: `GET /api/v1/openapi.json`.
 
 The command JSON sent to the backend uses the existing `BackendService` command
 model; the API does not reimplement any game operation.
+
+### HTTP and async semantics
+
+- `202 Accepted` — command accepted by the shared backend. The response contains
+  `{ "accepted": true, "action": "..." }`; results and errors arrive later on
+  `GET /api/v1/events`.
+- `400 Bad Request` — invalid JSON or missing/invalid endpoint fields. The body
+  is `{ "error": { "code": "validation_error", "message": "..." } }`.
+- `401 Unauthorized` — API key missing or invalid when configured.
+- `404 Not Found` — account is not registered or account JSON does not exist.
+- `409 Conflict` — account JSON is already registered.
+- `503 Service Unavailable` — the shared backend is not running.
+- `504 Gateway Timeout` — `/accounts/farm/marches` received no usable
+  `farm_state` within the 3-second wait and had no cached snapshot.
+
+The Farm routes should use the account JSON file path as the `account` value.
+This is the same identity used by the backend, desktop clients and Server account
+registry.
+
+### Active and returning marches
+
+`GET /api/v1/accounts/farm/marches?account=<path>` waits briefly for a fresh
+`farm_state`, then falls back to the latest cached snapshot. It returns only the
+normalized list of authoritative active/returning marches, not the complete slot
+snapshot.
+
+```json
+{
+  "account": "C:\\accounts\\account.json",
+  "enabled": true,
+  "developerMode": false,
+  "marchCount": 1,
+  "marches": [
+    {
+      "marchIndex": 5,
+      "marchEntityId": 18446744073709551000,
+      "state": "gathering",
+      "targetType": 1,
+      "targetId": 123456,
+      "resourceType": 1,
+      "resourceLevel": 4,
+      "remainingResource": 9000,
+      "x": 120,
+      "y": -40,
+      "status": 1,
+      "startUtc": "2026-12-22T12:00:00.0000000Z",
+      "endUtc": "2026-12-22T12:08:00.0000000Z",
+      "etaSeconds": 240,
+      "progressPermille": 500,
+      "hero1": 98069927,
+      "hero2": 0,
+      "hero1Level": 25,
+      "hero2Level": 0,
+      "hero1IsAwaken": false,
+      "hero2IsAwaken": false,
+      "hero1SkinId": 0,
+      "hero2SkinId": 0,
+      "troops": [{ "troopId": 111, "count": 5500 }]
+    }
+  ]
+}
+```
+
+Field meanings:
+
+- `marchIndex` — server march slot; used by recall-by-index.
+- `marchEntityId` — server army/entity identifier.
+- `state` — `marching`, `gathering` or `returning`.
+- `targetType`/`targetId` — resource target or march target identity.
+- `startUtc`, `endUtc`, `etaSeconds`, `progressPermille` — authoritative timing
+  when available; `null` timing fields can appear for a march not yet timed.
+- `troops` — live formation used by the march.
+
+Recall operations are command actions, not synchronous server-side confirmations:
+
+```bash
+# Recall MarchIndex 5
+curl -X POST http://127.0.0.1:5000/api/v1/accounts/farm/march/recall \
+  -H "Content-Type: application/json" \
+  -d '{"account":"C:\\accounts\\account.json","marchIndex":5}'
+
+# Recall every authoritative active/returning march
+curl -X POST http://127.0.0.1:5000/api/v1/accounts/farm/marches/recall-all \
+  -H "Content-Type: application/json" \
+  -d '{"account":"C:\\accounts\\account.json"}'
+
+# Legacy slot recall: subType omitted recalls every slot
+curl -X POST http://127.0.0.1:5000/api/v1/accounts/farm/recall \
+  -H "Content-Type: application/json" \
+  -d '{"account":"C:\\accounts\\account.json"}'
+```
+
+A recall accepted by the API is not proof that the game army is already home.
+The live result arrives through the backend event stream and subsequent
+`/accounts/farm/marches` snapshots; `0x2794 MarchRemoveNotice` is the home/release
+signal used by Auto Farm.
 
 ### Example requests
 
@@ -135,6 +236,15 @@ curl -X POST http://127.0.0.1:5000/api/v1/accounts \
 curl -X POST http://127.0.0.1:5000/api/v1/accounts/connect \
   -H "Content-Type: application/json" \
   -d '{"account":"C:\\accounts\\account.json"}'
+
+# Configure per-account Auto Reconnect
+curl -X POST http://127.0.0.1:5000/api/v1/accounts/reconnect \
+  -H "Content-Type: application/json" \
+  -d '{"account":"C:\\accounts\\account.json","enabled":true,"timeoutSeconds":30,"retries":8}'
+
+# Read normalized active/returning marches
+curl -G http://127.0.0.1:5000/api/v1/accounts/farm/marches \
+  --data-urlencode 'account=C:\accounts\account.json'
 
 # Live event stream (SSE)
 curl -N http://127.0.0.1:5000/api/v1/events

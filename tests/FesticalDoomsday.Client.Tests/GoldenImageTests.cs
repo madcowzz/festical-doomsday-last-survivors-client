@@ -92,7 +92,7 @@ public sealed class GoldenImageTests
         {
           try
           {
-            Localizer.Instance.SetLanguage(persian);
+            Localizer.Instance.SetLanguage(persian ? "fa" : "en");
             var account = new AccountSession("golden-account.json")
             {
                 IsConnected = true
@@ -110,7 +110,7 @@ public sealed class GoldenImageTests
             // App startup (MainWindow construction) runs async on the session
             // thread and can reset the language after our first SetLanguage;
             // re-apply it now that the window exists.
-            Localizer.Instance.SetLanguage(persian);
+            Localizer.Instance.SetLanguage(persian ? "fa" : "en");
             AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
 
             var frame = window.CaptureRenderedFrame();
