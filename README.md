@@ -120,6 +120,15 @@ Nothing is uploaded — no telemetry, analytics or update server; captures and a
 
 Independent, unofficial, community-made software, provided **as is** without warranty. Not affiliated with IGG or its studios; game names/assets belong to their owners. The authors are not liable for bans, lost items or any damage from using it — you are responsible for complying with the game's terms and applicable law. **Use throwaway accounts.**
 
+## Credits
+
+This client started from the original project by **Alirezatz**:
+[Alirezatz/festical-doomsday-last-survivors-client](https://github.com/Alirezatz/festical-doomsday-last-survivors-client).
+
+Thanks to Alirezatz and everyone who contributed to it for building the base
+client and sharing it with the community. This repository continues from that
+codebase (last original release: 4.4.0) and adds its own fixes and features.
+
 ## Community & support
 
 Questions, setup help and release news in our Telegram group: **https://t.me/DoomsdayFTGroup** (also in the client's footer → *Community*).
