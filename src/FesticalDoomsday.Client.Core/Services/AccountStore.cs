@@ -40,7 +40,17 @@ public sealed class AccountStore
     {
         if (!File.Exists(path))
             throw new FileNotFoundException("Account JSON file was not found.", path);
-        using var document = JsonDocument.Parse(ReadAccountJsonText(path));
+        string text;
+        try
+        {
+            text = ReadAccountJsonText(path);
+        }
+        catch (JsonException exception)
+        {
+            // A file whose root is not a JSON object is not a capture either.
+            throw new InvalidDataException("This JSON does not contain the required game login capture.", exception);
+        }
+        using var document = JsonDocument.Parse(text);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("This JSON does not contain the required game login capture.");
