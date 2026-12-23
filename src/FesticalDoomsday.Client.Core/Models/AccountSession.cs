@@ -958,6 +958,7 @@ public sealed class AccountSession : INotifyPropertyChanged
                 return;
             Raise(nameof(BountyChipText));
             Raise(nameof(BountyOn));
+            Raise(nameof(BountyInBattle));
             Raise(nameof(BountyUnavailable));
             Raise(nameof(BountyChipTip));
         }
@@ -965,10 +966,12 @@ public sealed class AccountSession : INotifyPropertyChanged
 
     public bool BountyOn => _bountyMode == "on";
 
+    public bool BountyInBattle => _bountyMode == "in_battle";
+
     public bool BountyUnavailable => _bountyMode == "unavailable";
 
-    public string BountyChipText => BountyOn
-        ? Localizer.Instance["BountyOn"]
+    public string BountyChipText => BountyOn || BountyInBattle
+        ? "Bounty"
         : Localizer.Instance["BountyOff"];
 
     public string BountyChipTip => BountyUnavailable

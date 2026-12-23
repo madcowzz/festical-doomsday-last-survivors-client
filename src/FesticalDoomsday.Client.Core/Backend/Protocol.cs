@@ -949,8 +949,6 @@ public static class Protocol
     public const ushort GsLoginAck = LoginAck;
 
     // ---- Battle Royale / Bounty (solo EatChicken) -------------------------
-    public const ushort EatChickenIntoInstanceRequest = 0x30B0;
-    public const ushort EatChickenIntoInstanceReply = 0x30B1;
     public const ushort EatChickenGameWaitStartNotice = 0x30C5;
     public const ushort EatChickenGameDataNotice = 0x30C6;
     public const ushort EatChickenGameEndDataNotice = 0x30C7;
@@ -962,6 +960,8 @@ public static class Protocol
     public const ushort EatChickenDataNotice = 0x30D0;
     public const ushort EatChickenPlayerDeadNotice = 0x30E5;
     public const ushort EatChickenPairingFailedNotice = 0x30FB;
+    public const ushort EatChickenTempLeaveRequest = 0x30D1;
+    public const ushort EatChickenTempLeaveReply = 0x30D2;
     public const ushort EatChickenLeaveRequest = 0x30F8;
     public const ushort EatChickenLeaveReply = 0x30F9;
 
@@ -1744,8 +1744,9 @@ public static class Protocol
 
     public static byte[] BuildEatChickenPairingInfoRequest() => Pack(EatChickenPairingInfoRequest);
 
-    public static byte[] BuildEatChickenIntoInstanceRequest(ulong regionId) =>
-        Pack(EatChickenIntoInstanceRequest, FVarint(LayoutField("MsgCL2GSIntoEatChickenInstanceRequest", "RegionId", 1), regionId));
+    public static byte[] BuildEatChickenTempLeaveRequest(ulong regionId) =>
+        Pack(EatChickenTempLeaveRequest,
+            FVarint(LayoutField("MsgCL2GSEatChickenTempLeaveRequest", "RegionId", 1), regionId));
 
     /// <summary>
     /// One Bounty turntable draw. MsgCL2GSActivityChickenTurntableRequest carries
@@ -2307,6 +2308,9 @@ public static class Protocol
 
     public static ulong ParseEatChickenRegionId(byte[] body, string message) =>
         GetVarint(Parse(body), LayoutField(message, "RegionId", 1));
+
+    public static int ParseEatChickenErrorReply(byte[] body, string message) =>
+        (int)GetVarint(Parse(body), LayoutField(message, "ErrorCode", 99));
 
     /// <summary>Decode the account's own name, Might and bag resources.</summary>
     public static PlayerBaseInfo ParsePlayerBaseNotice(byte[] body)
@@ -4778,6 +4782,8 @@ public static class Protocol
 
     public static byte[] BuildUpdatePlayerMapDataRequest(ulong regionId) =>
         FVarint(LayoutField("MsgMS2GSUpdatePlayerMapDataRequest", "RegionId", 1), regionId);
+
+    public static byte[] BuildMapDataRequest() => Pack(MapDataRequest, Array.Empty<byte>());
 
     private static void ParseArmyTroops(List<PbField> army, int fieldNumber,
         List<MapMarchArmyTroop> output)

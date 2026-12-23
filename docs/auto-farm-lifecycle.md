@@ -142,15 +142,20 @@ return walk is never blocked on; the troops come home on the server's
 schedule while the account stays stopped. Re-saving an already-stopped plan
 recalls nothing (only the transition counts).
 
-**Auto Farm and Auto Bounty are mutually exclusive.** The two features drive
-the account around different maps over the same heroes/troops, so they must
-never run together: starting Auto Farm turns Auto Bounty off (its claimed
-formation is released to the farm), and starting Auto Bounty stops a running
-Auto Farm through the normal stop path (worker stop + fire-and-forget recall
-of every march), so the armies serve Bounty instead. The switch is enforced
-in the backend (`SetAutoFarmPlan`/`SetBountyAuto`), covering both frontends
-and the CLI; the panel state follows from the emitted `bounty_state` /
-`farm_status` events.
+**Auto Farm and Auto Bounty coexist when they use separate formations.**
+Bounty chooses its one-hero formation only from heroes that are not used by
+enabled Auto Farm slots or active/live marches, plus an owned troop stack with
+at least one unit. Availability is checked when the army is picked, not when a
+saved `bounty_auto_enabled` flag is restored. Starting or changing Auto Farm
+does not stop a running Bounty and Bounty does not stop Auto Farm. Bounty does
+not need to enter the Battle Royale instance to compete: once pairing succeeds
+the match runs server-side, `TempLeave` (or a fresh world `MapData` snapshot)
+returns the account to its world region, and Auto Farm keeps its world-map
+refresh and dispatches during the match. Auto Farm only pauses briefly while
+`BountyPhase.InBattle` and `_bountyLeftInstance` is still false (the region
+transition), not during `Registering` or `Pairing`. It does not replace
+`_farmRegionId`. See [bounty-lifecycle.md](bounty-lifecycle.md) for the full
+Bounty flow; panel state follows from `bounty_state` / `farm_status` events.
 
 ## Server-authoritative march reconciliation
 
@@ -165,6 +170,21 @@ server sources:
 | `0x2966` request / `0x2967` reply (`GetMarchTargetData`) | Queries target and collect details for a live march. The reply supplies target entity/type/config/position, remaining stock, server collect timing, speed and collection limits. It enriches the MapData snapshot and supplies start/end timing independently of `0x380B`. |
 
 ### MapData adoption and reconciliation
+
+`0x278D` MapData is a server push and the normal snapshot source; the backend
+does not poll for it. It sends one one-shot `0x278C MapDataRequest` on world
+region entry as a fallback, skipping it when the startup push already delivered
+a fresh snapshot for that region. When the local view later becomes
+indeterminate — a rejected gathering march (for example `5014`, `5017` or
+`5043`), a missing create-march reply, a rejected `ViewMap`, or a `MapData`
+snapshot for another region while the account is on its world map — the backend
+sends one on-demand `0x278C MapDataRequest` for the current world region
+(coalesced by a short cooldown, never a periodic timer), so a fresh snapshot
+can reconcile live marches without reconnecting. `0x278C` has no request body;
+it is not sent while the account is still in the Battle Royale match region
+(`BountyPhase.InBattle` and not yet returned by `TempLeave`), and Bounty-region
+`0x278D` snapshots are ignored instead of overwriting the world snapshot.
+See [bounty-lifecycle.md](bounty-lifecycle.md).
 
 Every `0x278D` snapshot is filtered against recent server-removal evidence, then
 stored as the authoritative active-march list. The backend reconciles each march

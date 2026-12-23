@@ -1208,12 +1208,6 @@ public partial class MainWindow : Window
                     account = account.CapturePath,
                     mode = account.AllianceHelpMode
                 });
-                TrySendToBackend(account, new
-                {
-                    action = "bounty_auto",
-                    account = account.CapturePath,
-                    enabled = account.BountyAutoEnabled
-                });
             }
 
             return connected;
@@ -2651,7 +2645,8 @@ public partial class MainWindow : Window
             // The parsed line lives exactly as long as this handler runs.
             using var document = JsonDocument.Parse(line);
             var message = document.RootElement;
-            if (_windowClosed || !message.TryGetProperty("type", out var typeValue))
+            if (_windowClosed || !message.TryGetProperty("type", out var typeValue) ||
+                typeValue.ValueKind != JsonValueKind.String)
                 return;
             var type = typeValue.GetString();
             if (type == "ready")
@@ -2828,6 +2823,7 @@ public partial class MainWindow : Window
                     var farmMessage = farmStatus switch
                     {
                         "started" => Localizer.Instance["AutoFarmRunning"],
+                        "waiting_map" when !string.IsNullOrEmpty(statusDetail) => statusDetail,
                         "waiting_map" => Localizer.Instance["AutoFarmWaitingMap"],
                         "stopped" => Localizer.Instance["AutoFarmStopped"],
                         "active" => Localizer.Instance.Format("AutoFarmAlreadyActive", slotNumber),
@@ -3012,7 +3008,9 @@ public partial class MainWindow : Window
                                         bountyEnabledValue.ValueKind == JsonValueKind.True;
                     account.BountyMode = bountyState == "unavailable"
                         ? "unavailable"
-                        : bountyEnabled ? "on" : "off";
+                        : bountyState == "in_battle"
+                            ? "in_battle"
+                            : bountyEnabled ? "on" : "off";
                     if (bountyState == "unavailable")
                     {
                         AddLog(prefix + Localizer.Instance.Format("TextBountyOffAccountError"),
@@ -3045,9 +3043,11 @@ public partial class MainWindow : Window
                 case "bounty_tickets":
                     if (message.TryGetProperty("known", out var ticketsKnown) && ticketsKnown.ValueKind == JsonValueKind.True &&
                         message.TryGetProperty("tickets", out var ticketValue) &&
+                        ticketValue.ValueKind == JsonValueKind.Number &&
                         ticketValue.TryGetUInt64(out var tickets))
                     {
                         var lastReward = message.TryGetProperty("last_reward", out var rewardValue) &&
+                                         rewardValue.ValueKind == JsonValueKind.Number &&
                                          rewardValue.TryGetUInt64(out var reward)
                             ? reward
                             : 0UL;

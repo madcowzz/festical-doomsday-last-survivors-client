@@ -1055,6 +1055,17 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void BuildMapDataRequest_Uses278CWithEmptyBody()
+    {
+        var request = Protocol.BuildMapDataRequest();
+
+        var reader = new Protocol.FrameReader();
+        var frame = Assert.Single(reader.Feed(request));
+        Assert.Equal(Protocol.MapDataRequest, frame.Opcode);
+        Assert.Empty(frame.Body);
+    }
+
+    [Fact]
     public void ParseMapDataReply_ReadsAllMarchIndexesIncludingGaps()
     {
         var marchTwo = Protocol.Concat(

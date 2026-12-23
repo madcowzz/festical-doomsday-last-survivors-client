@@ -1438,6 +1438,9 @@ public sealed class BackendService : IDisposable
         private int _bountyError;
         private int _bountyFailures;
         private ulong _bountyRegionId;
+        private bool _bountyLeftInstance;
+        private bool _bountyTempLeaveSent;
+        private double _bountyTempLeaveNextAt;
         private volatile bool _bountyAuto;
         private Thread? _bountyWorker;
         private volatile bool _bountyWorkerStop;
@@ -1643,6 +1646,14 @@ public sealed class BackendService : IDisposable
         /// </summary>
         private static readonly TimeSpan FarmOutcomeUnknownRecoveryWindow = TimeSpan.FromMinutes(1);
 
+        /// <summary>
+        /// Coalesces bursts of indeterminate outcomes (several slots rejected
+        /// together) into one on-demand MapData request. This is not a polling
+        /// interval: MapData remains a server push and 0x278C is sent only in
+        /// response to a rejection, timeout or mismatched snapshot.
+        /// </summary>
+        private static readonly TimeSpan FarmMapDataRefreshCooldown = TimeSpan.FromSeconds(10);
+
         private readonly object _farmLock = new();
         private readonly object _farmDispatchLock = new();
         private readonly FarmNodeCache _farmNodes = new();
@@ -1692,6 +1703,8 @@ public sealed class BackendService : IDisposable
         private int _autoConnectFailures;
         private ulong _farmPlayerId;
         private ulong _farmRegionId;
+        private bool _farmRegionLocked;
+        private ulong _farmRegionPersisted;
         private uint _farmKingdomId;
         private long _farmCastleX;
         private long _farmCastleY;
@@ -1726,7 +1739,6 @@ public sealed class BackendService : IDisposable
         private ulong _farmLatestMoveEntityId;
         private DateTime _farmLatestMoveEntityUtc;
 
-        private bool _farmMapDataStartupRequested;
         private bool _farmRecallAllPaused;
         private int _farmRecallAllRemainingReturns;
         private readonly HashSet<ulong> _farmRecallAllRecalledIndexes = new();
@@ -1834,9 +1846,14 @@ public sealed class BackendService : IDisposable
             public string? Error { get; set; }
         }
         private DateTime _farmLastMapRequestUtc = DateTime.MinValue;
+        private DateTime _farmLastMapDataRequestUtc = DateTime.MinValue;
+        private DateTime _farmLastMapDataReceivedUtc = DateTime.MinValue;
+        private ulong _farmLastMapDataRegionId;
+        private ulong _farmMapDataMismatchRefreshRegion;
         private DateTime _farmLastMapRejectionUtc = DateTime.MinValue;
         private int _farmLastMapError;
         private DateTime _farmLastMapNoticeUtc = DateTime.MinValue;
+        private bool _farmBountyPauseNotified;
         private DateTime _farmLastSyncEntitiesUtc = DateTime.MinValue;
         private int _farmLastSyncEntityCount;
         private int _farmMapAddNoticeCount;
@@ -1866,8 +1883,6 @@ public sealed class BackendService : IDisposable
         private readonly Dictionary<uint, FarmMapSearchPending> _farmMapSearchPending = new();
         private int _farmLastSyncCollectNodeCount;
         private JsonObject _farmLastSyncKinds = new();
-        private DateTime _farmWaitingMapSinceUtc = DateTime.MinValue;
-        private bool _farmMapUnknownReported;
         private DateTime _farmLastNoNodeNoticeUtc = DateTime.MinValue;
         private readonly Dictionary<int, DateTime> _farmLastIssueUtc = new();
 
@@ -2012,6 +2027,7 @@ public sealed class BackendService : IDisposable
                 case "connect":
                     // A manual connect supersedes any pending auto cycle.
                     CancelFarmAutoCycle();
+                    _bountyRestorePending = true;
                     ConfigureAutoReconnect(command.CapturePath ?? Id);
                     try
                     {
@@ -2059,6 +2075,7 @@ public sealed class BackendService : IDisposable
                     SetAllianceHelpMode(command.Mode);
                     break;
                 case "bounty_auto":
+                    PersistBountyAuto(command.Enabled);
                     SetBountyAuto(command.Enabled);
                     break;
                 case "bounty_spin":
@@ -3466,6 +3483,7 @@ public sealed class BackendService : IDisposable
                 foreach (var castle in castles)
                     _castles[castle.PlayerId] = castle;
             }
+            PersistFarmRegionIfKnown();
 
             EmitTransportInfo();
         }
@@ -3475,32 +3493,73 @@ public sealed class BackendService : IDisposable
             var regionId = Protocol.ParseRegionId(body);
             if (regionId == 0)
                 return;
-            bool requestSnapshot;
+            bool bountyInInstance;
+            lock (_bountyLock)
+                bountyInInstance = !_bountyLeftInstance && _bountyPhase == BountyPhase.InBattle;
+            if (bountyInInstance)
+                return;
+
             lock (_farmLock)
             {
+                if (_farmRegionLocked)
+                    return;
                 _farmRegionId = regionId;
-                requestSnapshot = !_farmMapDataStartupRequested;
-                if (requestSnapshot)
-                    _farmMapDataStartupRequested = true;
+                _farmRegionLocked = true;
+            }
+            PersistFarmRegionIfKnown();
+
+            // One-shot snapshot request on world-region entry as a fallback,
+            // but skip it when the server's startup push already delivered a
+            // fresh snapshot for this region. 0x278C has no body and answers
+            // for the current map; 0x350A is server-internal Master-to-Game,
+            // not a client request. MapData still remains a server push.
+            bool mapDataAlreadyFresh;
+            lock (_farmLock)
+                mapDataAlreadyFresh = _farmLastMapDataRegionId == regionId &&
+                    _farmLastMapDataReceivedUtc != DateTime.MinValue &&
+                    DateTime.UtcNow - _farmLastMapDataReceivedUtc < TimeSpan.FromSeconds(10);
+            if (!mapDataAlreadyFresh)
+                RequestFreshMapData("region_entered");
+            _farmWake.Set();
+        }
+
+        private static ulong ReadPersistedFarmRegionId(string capturePath)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
+                if (!document.RootElement.TryGetProperty("farm_region_id", out var value))
+                    return 0;
+                return value.ValueKind switch
+                {
+                    JsonValueKind.Number when value.TryGetUInt64(out var number) => number,
+                    JsonValueKind.String when ulong.TryParse(value.GetString(), out var number) => number,
+                    _ => 0
+                };
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private void PersistFarmRegionIfKnown()
+        {
+            ulong regionId;
+            lock (_farmLock)
+            {
+                regionId = _farmRegionId;
+                if (!_farmHasCastlePosition || regionId == 0 || _farmRegionPersisted == regionId)
+                    return;
             }
 
-            // MapData 0x278D is observed as a server startup push; keep this
-            // 0x350A request disabled for the live probe.
-            // if (requestSnapshot && _game is { } game)
-            // {
-            //     var requestBody = Protocol.BuildUpdatePlayerMapDataRequest(regionId);
-            //     Log($"MapData startup request 0x350A: RegionId={regionId}; BodyHex={Convert.ToHexString(requestBody).ToLowerInvariant()}", "info");
-            //     PersistFarmRecallFlow("map_data_startup_requested", -1, 0, 0,
-            //         new JsonObject
-            //         {
-            //             ["opcode"] = "0x350A",
-            //             ["region_id"] = JsonValue.Create(regionId),
-            //             ["body_hex"] = Convert.ToHexString(requestBody).ToLowerInvariant()
-            //         });
-            //     game.Send(Protocol.Pack(Protocol.UpdatePlayerMapDataRequest, requestBody));
-            // }
-
-            _farmWake.Set();
+            var capturePath = _lastCapturePath ?? Id;
+            if (AccountStore.TryUpdateAccountJson(capturePath,
+                    root => root["farm_region_id"] = regionId))
+            {
+                lock (_farmLock)
+                    _farmRegionPersisted = regionId;
+            }
         }
 
         /// <summary>
@@ -7516,17 +7575,6 @@ public sealed class BackendService : IDisposable
                 }
             }
 
-            // Auto Farm and Auto Bounty cannot run together (different maps,
-            // same heroes/troops): starting the farm turns Bounty off first,
-            // releasing its claimed formation back to the farm. The reverse
-            // switch lives in SetBountyAuto.
-            if (plan.Enabled && _bountyAuto)
-            {
-                SetBountyAuto(false);
-                Log("Auto Bounty stopped because Auto Farm was turned on (the two use different maps); " +
-                    "its heroes/troops are released to the farm.", "warn");
-            }
-
             bool planWasRunning;
             lock (_farmLock)
             {
@@ -7543,6 +7591,7 @@ public sealed class BackendService : IDisposable
                 _farmVehicleDisabledSlots.Clear();
                 // And a fresh plan restarts the human simulator's clock.
                 _farmHumanSimDispatchAt.Clear();
+                _farmBountyPauseNotified = false;
             }
 
             // Turning the farm (or only Auto Disconnect) off cancels any
@@ -7552,6 +7601,7 @@ public sealed class BackendService : IDisposable
 
             _farmWorkerStop = !plan.Enabled;
             _farmWake.Set();
+            RestoreBountyAfterFarmPlan();
             if (!plan.Enabled)
             {
                 // Pause/disable stops only new farm dispatches. Existing server
@@ -9585,8 +9635,96 @@ public sealed class BackendService : IDisposable
             }
         }
 
+        /// <summary>
+        /// Asks the server for a fresh 0x278D march snapshot on demand.
+        /// 0x278C has no request body and answers for the current map, so it
+        /// is sent only while the account is on its world map (never inside
+        /// the Battle Royale instance), from an indeterminate state, and is
+        /// coalesced by <see cref="FarmMapDataRefreshCooldown"/>.
+        /// </summary>
+        private void RequestFreshMapData(string reason)
+        {
+            var game = _game;
+            if (game is null)
+                return;
+
+            bool bountyInInstance;
+            lock (_bountyLock)
+                bountyInInstance = !_bountyLeftInstance && _bountyPhase == BountyPhase.InBattle;
+            if (bountyInInstance)
+                return;
+
+            ulong regionId;
+            DateTime requestedAt;
+            lock (_farmLock)
+            {
+                regionId = _farmRegionId;
+                if (regionId == 0)
+                    return;
+                requestedAt = DateTime.UtcNow;
+                if (_farmLastMapDataRequestUtc != DateTime.MinValue &&
+                    requestedAt - _farmLastMapDataRequestUtc < FarmMapDataRefreshCooldown)
+                    return;
+                _farmLastMapDataRequestUtc = requestedAt;
+            }
+
+            try
+            {
+                game.Send(Protocol.BuildMapDataRequest());
+                Log($"Requested fresh MapData (0x278C) for world region {regionId} on demand: {reason}.", "info");
+                PersistFarmRecallFlow("map_data_refresh_requested", -1, 0, 0,
+                    new JsonObject
+                    {
+                        ["opcode"] = "0x278C",
+                        ["region_id"] = JsonValue.Create(regionId),
+                        ["reason"] = reason
+                    });
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
+            {
+                lock (_farmLock)
+                {
+                    if (_farmLastMapDataRequestUtc == requestedAt)
+                        _farmLastMapDataRequestUtc = DateTime.MinValue;
+                }
+                Log($"Could not request fresh MapData ({reason}): {exception.Message}", "warn");
+            }
+        }
+
+        private bool HasFreshWorldMapSnapshot()
+        {
+            lock (_farmLock)
+                return _farmRegionId != 0 &&
+                    _farmLastMapDataRegionId == _farmRegionId &&
+                    _farmLastMapDataReceivedUtc != DateTime.MinValue &&
+                    DateTime.UtcNow - _farmLastMapDataReceivedUtc < TimeSpan.FromSeconds(10);
+        }
+
         private bool RequestFarmMap(GameClient game)
         {
+            bool bountyInInstance;
+            lock (_bountyLock)
+                bountyInInstance = !_bountyLeftInstance && _bountyPhase == BountyPhase.InBattle;
+            if (bountyInInstance && HasFreshWorldMapSnapshot())
+            {
+                lock (_bountyLock)
+                    _bountyLeftInstance = true;
+                bountyInInstance = false;
+            }
+            if (bountyInInstance)
+            {
+                bool shouldNotify;
+                lock (_farmLock)
+                {
+                    shouldNotify = !_farmBountyPauseNotified;
+                    _farmBountyPauseNotified = true;
+                }
+                if (shouldNotify)
+                    EmitAutoFarmStatus("waiting_map",
+                        detail: "Auto Farm is paused while returning from the Battle Royale match region to the world map.");
+                return false;
+            }
+
             ulong regionId;
             uint kingdomId;
             long x;
@@ -9594,41 +9732,17 @@ public sealed class BackendService : IDisposable
             bool ready;
             lock (_farmLock)
             {
+                _farmBountyPauseNotified = false;
                 regionId = _farmRegionId;
                 kingdomId = _farmKingdomId;
                 x = _farmCastleX;
                 y = _farmCastleY;
-                ready = regionId != 0 && kingdomId != 0 && _farmHasCastlePosition;
+                ready = regionId != 0 && kingdomId != 0;
             }
 
             if (!ready)
-            {
-                // D7: never wait silently. After 60s of nothing, say exactly why.
-                if (_farmWaitingMapSinceUtc == DateTime.MinValue)
-                    _farmWaitingMapSinceUtc = DateTime.UtcNow;
-                else if (DateTime.UtcNow - _farmWaitingMapSinceUtc >= TimeSpan.FromSeconds(60) && !_farmMapUnknownReported)
-                {
-                    _farmMapUnknownReported = true;
-                    var missing = regionId == 0 ? "the world region (0x2BBB IntoRegionNotice was not received)"
-                        : !_farmHasCastlePosition ? "this account's castle position"
-                        : "the world kingdom";
-                    Log($"Auto Farm: waiting for {missing} for over a minute; Auto Farm cannot find nodes. " +
-                        "Reconnect to retry.", "warn");
-                    EmitAutoFarmStatus("error", detail:
-                        $"The game did not provide {missing} for this session, so Auto Farm cannot find nodes. " +
-                        "Reconnect the account to retry the world handshake.");
-                }
+                return true;
 
-                if (DateTime.UtcNow - _farmLastMapNoticeUtc >= TimeSpan.FromMinutes(1))
-                {
-                    _farmLastMapNoticeUtc = DateTime.UtcNow;
-                    EmitAutoFarmStatus("waiting_map");
-                }
-                return false;
-            }
-
-            _farmWaitingMapSinceUtc = DateTime.MinValue;
-            _farmMapUnknownReported = false;
 
             _farmMapRefresh.NoteRequest();
             _farmLastMapRequestUtc = DateTime.UtcNow;
@@ -9644,6 +9758,7 @@ public sealed class BackendService : IDisposable
                     _farmLastMapError = _farmMapRefresh.LastErrorCode;
                     Log($"Map refresh rejected by the server (error {_farmLastMapError}); " +
                         "the farm will not dispatch on stale data.", "warn");
+                    RequestFreshMapData($"view_map_rejected_{_farmLastMapError}");
                     if (DateTime.UtcNow - _farmLastMapNoticeUtc >= TimeSpan.FromMinutes(1))
                     {
                         _farmLastMapNoticeUtc = DateTime.UtcNow;
@@ -9805,8 +9920,9 @@ public sealed class BackendService : IDisposable
                                 && march.Hero2 == (uint)slot.Hero2)
                             || (march.Hero1 == (uint)slot.Hero2
                                 && march.Hero2 == (uint)slot.Hero1);
-                        var sameArmy = march.CurrentTroops?.Count == 1
-                            && march.CurrentTroops?.FirstOrDefault()?.TroopId == slot.TroopId;
+                        var sameArmy = march.CurrentTroops.Count == 0
+                            || march.CurrentTroops.Count != 1
+                            || march.CurrentTroops[0].TroopId == slot.TroopId;
                         return sameHeroes && sameArmy;
                     });
 
@@ -9934,9 +10050,11 @@ public sealed class BackendService : IDisposable
                 castleY = _farmCastleY;
                 regionId = _farmRegionId;
                 castleLevel = _farmPlan?.CastleLevel ?? 0;
-                if (regionId == 0 || !_farmHasCastlePosition)
+                if (regionId == 0)
                     return;
                 var now = DateTime.UtcNow;
+                if (_farmTargets.IsCoolingDown(slot.Index, now))
+                    return;
 
                 // The human simulator: after a march returns, the next dispatch
                 // waits a random 5–30 s so the account's rhythm looks like a
@@ -10273,6 +10391,7 @@ public sealed class BackendService : IDisposable
                         }
                         Log($"Slot {slot.Index + 1}: the server did not answer the gathering request within 30s; " +
                             "this slot's march outcome is unknown for now — it resumes automatically (the other slots keep farming).", "warn");
+                        RequestFreshMapData("create_march_reply_timeout");
                         EmitAutoFarmStatus("blocked", dispatchedSlot, target,
                             $"The server did not reply to the gathering request; this slot's outcome is unknown and it resumes automatically by {DateTime.UtcNow.Add(FarmOutcomeUnknownRecoveryWindow).ToLocalTime():HH:mm:ss} if no march sighting arrives first.");
                         return;
@@ -10346,6 +10465,8 @@ public sealed class BackendService : IDisposable
                             Log($"Slot {slot.Index + 1}: {detail} Rejection classes: {FormatErrorClasses(classes)}.", "warn");
                         }
 
+                        if (!vehicleEquip)
+                            RequestFreshMapData($"create_march_error_{reply.ErrorCode}");
                         EmitAutoFarmStatus("blocked", dispatchedSlot, target, detail,
                             errorKind: heroBusy ? "hero_busy" : armyBusy ? "army_busy" : vehicleEquip ? "vehicle_equip" : null);
                         EmitAutoFarmState();
@@ -10461,6 +10582,9 @@ public sealed class BackendService : IDisposable
                             ["troop_count"] = JsonValue.Create(dispatchedSlot.TroopCount)
                         });
                     EmitAutoFarmStatus("sent", dispatchedSlot, target);
+                    // 0x278F success is already authoritative: publish the
+                    // active-march snapshot now instead of waiting for MapData.
+                    EmitAutoFarmState();
                 }
                 catch
                 {
@@ -11703,6 +11827,7 @@ public sealed class BackendService : IDisposable
 
         private void HandleMapDataReply(byte[] body)
         {
+            Log($"MapDataReply 0x278D received ({body.Length} bytes).", "debug");
             Protocol.MapDataSnapshot snapshot;
             try
             {
@@ -11720,6 +11845,83 @@ public sealed class BackendService : IDisposable
                     });
                 return;
             }
+
+            BountyPhase bountyPhase;
+            bool bountyLeftInstance;
+            ulong bountyRegionId;
+            lock (_bountyLock)
+            {
+                bountyPhase = _bountyPhase;
+                bountyLeftInstance = _bountyLeftInstance;
+                bountyRegionId = _bountyRegionId;
+            }
+
+            ulong worldRegionId;
+            lock (_farmLock)
+                worldRegionId = _farmRegionId;
+
+            Log($"MapDataReply 0x278D: RegionId={snapshot.RegionId}; " +
+                $"Error={snapshot.ErrorCode}; MarchCount={snapshot.Marches.Count}; BodyBytes={body.Length}; " +
+                $"WorldRegionId={worldRegionId}; BountyPhase={bountyPhase}; BountyLeft={bountyLeftInstance}.", "debug");
+
+            if (!bountyLeftInstance &&
+                (bountyPhase is BountyPhase.Registering or BountyPhase.Pairing or BountyPhase.InBattle))
+            {
+                if (worldRegionId != 0 && snapshot.RegionId == worldRegionId)
+                {
+                    lock (_bountyLock)
+                        _bountyLeftInstance = true;
+                    Log("Bounty match is already in the background; world map snapshot accepted.", "info");
+                }
+                else
+                {
+                    if (bountyPhase == BountyPhase.InBattle && snapshot.RegionId != 0 &&
+                        (worldRegionId == 0 || snapshot.RegionId != worldRegionId))
+                    {
+                        var leaveRegionId = bountyRegionId != 0 ? bountyRegionId : snapshot.RegionId;
+                        lock (_bountyLock)
+                        {
+                            if (_bountyRegionId == 0)
+                                _bountyRegionId = snapshot.RegionId;
+                        }
+                        SendBountyTempLeave(leaveRegionId);
+                    }
+
+                    Log("Ignoring 0x278D MapData while waiting to leave the Battle Royale match region.", "debug");
+                    return;
+                }
+            }
+
+            if (worldRegionId != 0 && snapshot.RegionId != 0 && snapshot.RegionId != worldRegionId)
+            {
+                Log($"Ignoring 0x278D MapData from region {snapshot.RegionId}; Auto Farm world region is {worldRegionId}.", "debug");
+                PersistFarmRecallFlow("map_data_region_mismatch_ignored", -1, 0, 0,
+                    new JsonObject
+                    {
+                        ["opcode"] = "0x278D",
+                        ["snapshot_region_id"] = JsonValue.Create(snapshot.RegionId),
+                        ["farm_region_id"] = JsonValue.Create(worldRegionId),
+                        ["march_count"] = JsonValue.Create(snapshot.Marches.Count)
+                    });
+                bool alreadyRefreshed;
+                lock (_farmLock)
+                    alreadyRefreshed = _farmMapDataMismatchRefreshRegion == snapshot.RegionId;
+                if (!alreadyRefreshed)
+                {
+                    RequestFreshMapData("map_data_region_mismatch");
+                    lock (_farmLock)
+                        _farmMapDataMismatchRefreshRegion = snapshot.RegionId;
+                }
+                return;
+            }
+
+            lock (_farmLock)
+            {
+                _farmMapDataMismatchRefreshRegion = 0;
+                _farmLastMapDataReceivedUtc = DateTime.UtcNow;
+                _farmLastMapDataRegionId = snapshot.RegionId != 0 ? snapshot.RegionId : worldRegionId;
+            }
+            Log("MapData Received: refreshing world data", "info");
 
             foreach (var entityId in _farmHomeMarchEntityIds.ToArray())
             {
@@ -11856,10 +12058,7 @@ public sealed class BackendService : IDisposable
                         var candidates = _farmPlan.Slots
                             .Where(candidate => candidate.Enabled &&
                                 ((candidate.Hero1 == march.Hero1 && candidate.Hero2 == march.Hero2) ||
-                                 (candidate.Hero1 == march.Hero2 && candidate.Hero2 == march.Hero1)) &&
-                                candidate.TroopId != 0 &&
-                                march.CurrentTroops.Count == 1 &&
-                                march.CurrentTroops[0].TroopId == candidate.TroopId)
+                                 (candidate.Hero1 == march.Hero2 && candidate.Hero2 == march.Hero1)))
                             .ToArray();
                         if (candidates.Length == 1)
                             slot = candidates[0].Index;
@@ -11993,8 +12192,6 @@ public sealed class BackendService : IDisposable
                     });
                 Log($"MapData reconciliation: slot {reconciled.Slot + 1} -> MarchIndex={reconciled.MarchIndex}, MarchEntityId={reconciled.MarchEntityId}.", "info");
             }
-
-            //Log($"MapData 0x278D: Hex={Convert.ToHexString(body).ToLowerInvariant()}; RegionId={snapshot.RegionId}; Error={snapshot.ErrorCode}; MarchCount={snapshot.Marches.Count}", "info");
 
             var marchDetails = new JsonArray(authoritativeMarches
                 .Select(march => (JsonNode)new JsonObject
@@ -13238,6 +13435,44 @@ public sealed class BackendService : IDisposable
 
         // ---- Bounty (Battle Royale) auto start -----------------------------
 
+        private bool _bountyRestorePending = true;
+
+        private void RestoreBountyAfterFarmPlan()
+        {
+            if (!_bountyRestorePending)
+                return;
+            _bountyRestorePending = false;
+            ConfigureBountyPersistent(_lastCapturePath ?? Id);
+        }
+
+        private void PersistBountyAuto(bool? enabled)
+        {
+            if (enabled is null)
+                return;
+            var capturePath = _lastCapturePath ?? Id;
+            AccountStore.TryUpdateAccountJson(capturePath,
+                root => root["bounty_auto_enabled"] = enabled == true);
+        }
+
+        private void ConfigureBountyPersistent(string capturePath)
+        {
+            bool enabled = false;
+            try
+            {
+                using var document = JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
+                enabled = document.RootElement.TryGetProperty("bounty_auto_enabled", out var enabledElement)
+                    && enabledElement.ValueKind == JsonValueKind.True;
+            }
+            catch
+            {
+                enabled = false;
+                Log("Could not read bounty_auto_enabled from account JSON; restored setting is OFF.", "warn");
+            }
+
+            _bountyUnavailable = false;
+            SetBountyAuto(enabled);
+        }
+
         private void SetBountyAuto(bool? enabled)
         {
             if (enabled is null)
@@ -13254,16 +13489,9 @@ public sealed class BackendService : IDisposable
                 return;
             }
 
-            if (enabled.Value)
-            {
-                // Auto Bounty and Auto Farm cannot run together: they drive
-                // the account around two different maps and would fight over
-                // the same heroes, troops and view state. Turning Bounty on
-                // stops the farm first (recalling its marches home), so the
-                // armies are released to Bounty instead of being claimed by
-                // both. The reverse switch lives in SetAutoFarmPlan.
-                StopAutoFarmForBounty();
-            }
+            // Availability is checked only when choosing a formation. Roster and
+            // MapData may arrive after login, so startup must not turn a saved
+            // ON setting into OFF based on incomplete startup state.
 
             _bountyAuto = enabled.Value;
             if (!enabled.Value)
@@ -13279,6 +13507,8 @@ public sealed class BackendService : IDisposable
                 _bountyNextAction = 0;
                 _bountyFailures = 0;
                 _bountyError = 0;
+                _bountyLeftInstance = false;
+                _bountyTempLeaveSent = false;
                 _bountyArmy = null; // re-pick the formation on a fresh enable
                 _bountyStateName = "scanning";
             }
@@ -13293,36 +13523,6 @@ public sealed class BackendService : IDisposable
             EnsureBountyWorker();
             EmitBountyState("scanning");
             Log("Bounty auto start enabled; scanning this account's Battle Royale state.");
-        }
-
-        /// <summary>
-        /// Stop a running Auto Farm on Bounty's behalf (the two features use
-        /// different maps and must never run at once) by re-entering the
-        /// normal plan-stop path with the current plan disabled: the worker
-        /// stops, every out march is recalled fire-and-forget, and the
-        /// stopped status reaches the panel. No-op when the farm is not running.
-        /// </summary>
-        private void StopAutoFarmForBounty()
-        {
-            AutoFarmPlanPayload? current;
-            lock (_farmLock)
-                current = _farmPlan;
-            if (current is not { Enabled: true })
-                return;
-
-            var stopped = new AutoFarmPlanPayload
-            {
-                Enabled = false,
-                SlotLimit = current.SlotLimit,
-                CastleLevel = current.CastleLevel,
-                HumanSimulate = current.HumanSimulate,
-                DeveloperMode = current.DeveloperMode,
-                AutoDisconnectNextFarm = false,
-                Slots = current.Slots
-            };
-            SetAutoFarmPlan(JsonSerializer.SerializeToElement(stopped));
-            Log("Auto Farm stopped because Auto Bounty was turned on (the two use different maps); " +
-                "its marches were recalled so the troops serve Bounty instead.", "warn");
         }
 
         private void EnsureBountyWorker()
@@ -13367,6 +13567,9 @@ public sealed class BackendService : IDisposable
                 phase = _bountyPhase;
                 nextAction = _bountyNextAction;
             }
+
+            if (phase == BountyPhase.InBattle)
+                TrySendBountyTempLeave();
 
             if (Monotonic.Now < nextAction)
                 return;
@@ -13443,12 +13646,27 @@ public sealed class BackendService : IDisposable
             lock (_bountyLock)
             {
                 if (_bountyArmy is not null)
-                    return _bountyArmy;
+                    return IsBountyArmyAvailable(_bountyArmy) ? _bountyArmy : null;
 
-                var saved = _bountySavedArmy;
-                if (saved is { HeroId: > 0, TroopId: > 0 })
+                var available = GetAvailableBountyArmy();
+                if (available is not null)
+                    _bountyArmy = available;
+                return available;
+            }
+        }
+
+        private EatChickenArmy? GetAvailableBountyArmy()
+        {
+            var busyHeroes = GetBusyBountyHeroes();
+
+            lock (_bountyLock)
+            {
+                if (_bountySavedArmy is { HeroId: > 0, TroopId: > 0 } saved
+                    && saved.HeroId <= uint.MaxValue
+                    && !busyHeroes.Contains((uint)saved.HeroId)
+                    && _troops.Any(troop => troop.Id == saved.TroopId && troop.Count >= 1))
                 {
-                    _bountyArmy = new EatChickenArmy
+                    return new EatChickenArmy
                     {
                         HeroId = saved.HeroId,
                         HeroLevel = saved.HeroLevel,
@@ -13456,21 +13674,21 @@ public sealed class BackendService : IDisposable
                         TroopId = saved.TroopId,
                         TroopCount = 1
                     };
-                    return _bountyArmy;
                 }
 
                 var hero = _heroes
+                    .Where(item => item.Id <= uint.MaxValue && !busyHeroes.Contains((uint)item.Id))
                     .OrderByDescending(item => item.Level)
                     .ThenByDescending(item => item.Awakened)
                     .FirstOrDefault();
                 var troop = _troops
-                    .Where(item => item.Count >= 1)
+                    .Where(item => item.Count >= 1 && item.Id <= uint.MaxValue)
                     .OrderBy(item => item.Count)
                     .FirstOrDefault();
                 if (hero is null || troop is null)
                     return null;
 
-                _bountyArmy = new EatChickenArmy
+                return new EatChickenArmy
                 {
                     HeroId = hero.Id,
                     HeroLevel = hero.Level,
@@ -13478,8 +13696,43 @@ public sealed class BackendService : IDisposable
                     TroopId = troop.Id,
                     TroopCount = 1
                 };
-                return _bountyArmy;
             }
+        }
+
+        private HashSet<uint> GetBusyBountyHeroes()
+        {
+            var busyHeroes = new HashSet<uint>();
+            Protocol.MapMarchData[] activeMarches;
+            AutoFarmPlanPayload? farmPlan;
+            lock (_farmLock)
+            {
+                farmPlan = _farmPlan;
+                activeMarches = _farmActiveMarches.ToArray();
+            }
+
+            foreach (var slot in farmPlan is { Enabled: true }
+                         ? farmPlan.Slots.Where(slot => slot.Enabled)
+                         : Array.Empty<AutoFarmSlotPayload>())
+            {
+                if (slot.Hero1 != 0) busyHeroes.Add((uint)slot.Hero1);
+                if (slot.Hero2 != 0) busyHeroes.Add((uint)slot.Hero2);
+            }
+
+            foreach (var march in activeMarches)
+            {
+                if (march.Hero1 != 0) busyHeroes.Add(march.Hero1);
+                if (march.Hero2 != 0) busyHeroes.Add(march.Hero2);
+            }
+
+            return busyHeroes;
+        }
+
+        private bool IsBountyArmyAvailable(EatChickenArmy army)
+        {
+            var available = GetAvailableBountyArmy();
+            return available is not null
+                && (available.HeroId == army.HeroId || army.HeroId == 0)
+                && (available.TroopId == army.TroopId || army.TroopId == 0);
         }
 
         private void SetBountyPhase(BountyPhase phase, double nextAction, string stateName,
@@ -13592,6 +13845,8 @@ public sealed class BackendService : IDisposable
                     lock (_bountyLock)
                     {
                         _bountyRegionId = 0;
+                        _bountyLeftInstance = false;
+                        _bountyTempLeaveSent = false;
                     }
 
                     SetBountyPhase(BountyPhase.Ready, Monotonic.Now + RandomDelay(4, 9), "ready",
@@ -13601,14 +13856,28 @@ public sealed class BackendService : IDisposable
                     lock (_bountyLock)
                     {
                         _bountyRegionId = 0;
+                        _bountyLeftInstance = false;
+                        _bountyTempLeaveSent = false;
                     }
 
                     SetBountyPhase(BountyPhase.Pairing, Monotonic.Now + 15.0, "pairing",
                         "Bounty state: already in the matchmaking queue.");
                     break;
                 case 3: // InBattle
+                    var worldMapFresh = HasFreshWorldMapSnapshot();
+                    bool leavePending;
+                    lock (_bountyLock)
+                    {
+                        if (worldMapFresh)
+                            _bountyLeftInstance = true;
+                        else if (!_bountyLeftInstance)
+                            _bountyTempLeaveNextAt = Monotonic.Now + 2.0;
+                        leavePending = !_bountyLeftInstance;
+                    }
                     SetBountyPhase(BountyPhase.InBattle, Monotonic.Now + RandomDelay(25, 40), "in_battle",
-                        "Bounty state: a match is already in progress; waiting for it to end.");
+                        leavePending
+                            ? "Bounty state: a match is already in progress; leaving the match region for the world map."
+                            : "Bounty state: a match is already in progress; world map already active.");
                     break;
                 case 4: // Maintenance
                     SetBountyPhase(BountyPhase.Maintenance, Monotonic.Now + 120.0, "maintenance",
@@ -13731,22 +14000,107 @@ public sealed class BackendService : IDisposable
             lock (_bountyLock)
             {
                 _bountyRegionId = regionId;
+                // Pairing puts the account in the match region server-side even
+                // without IntoInstance. TempLeave asks the server to bring it
+                // back to the original world region while the match continues.
+                _bountyLeftInstance = false;
+                _bountyTempLeaveSent = false;
+                _bountyTempLeaveNextAt = Monotonic.Now + 2.0;
             }
 
             SetBountyPhase(BountyPhase.InBattle, Monotonic.Now + 30.0, "in_battle",
-                $"Bounty match started (region {regionId}); entering with the one-troop formation.");
+                "Bounty match started; returning to the world map while the match continues.");
+        }
 
-            var game = _game;
-            if (game is null || regionId == 0)
+        private void TrySendBountyTempLeave()
+        {
+            ulong regionId;
+            lock (_bountyLock)
+            {
+                if (_bountyPhase != BountyPhase.InBattle || _bountyLeftInstance ||
+                    _bountyRegionId == 0 || Monotonic.Now < _bountyTempLeaveNextAt)
+                    return;
+                if (_bountyTempLeaveSent)
+                {
+                    _bountyTempLeaveSent = false;
+                }
+                regionId = _bountyRegionId;
+            }
+            SendBountyTempLeave(regionId);
+        }
+
+        private void SendBountyTempLeave(ulong regionId)
+        {
+            if (regionId == 0)
                 return;
+            var game = _game;
+            if (game is null)
+                return;
+            lock (_bountyLock)
+            {
+                if (_bountyTempLeaveSent || _bountyLeftInstance)
+                    return;
+                _bountyTempLeaveSent = true;
+                _bountyTempLeaveNextAt = Monotonic.Now + 15.0;
+            }
+
             try
             {
-                game.Send(Protocol.BuildEatChickenIntoInstanceRequest(regionId));
+                game.Send(Protocol.BuildEatChickenTempLeaveRequest(regionId));
+                PersistFarmRecallFlow("bounty_temp_leave_requested", -1, 0, 0, new JsonObject
+                {
+                    ["opcode"] = "0x30D1",
+                    ["region_id"] = JsonValue.Create(regionId)
+                });
+                Log($"Bounty temp leave requested for region {regionId}.", "debug");
             }
             catch (Exception exception) when (exception is IOException or ObjectDisposedException or SocketException)
             {
-                Log($"Could not enter the Bounty match: {exception.Message}", "warn");
+                lock (_bountyLock)
+                {
+                    _bountyTempLeaveSent = false;
+                    _bountyTempLeaveNextAt = Monotonic.Now + 5.0;
+                }
+                Log($"Could not send Bounty temp leave: {exception.Message}", "warn");
             }
+        }
+
+        private void HandleBountyTempLeaveReply(byte[] body)
+        {
+            int errorCode;
+            try
+            {
+                errorCode = Protocol.ParseEatChickenErrorReply(body, "MsgGS2CLEatChickenTempLeaveReply");
+            }
+            catch (ProtocolError exception)
+            {
+                Log($"Could not decode the Bounty temp leave reply: {exception.Message}", "warn");
+                return;
+            }
+
+            if (errorCode != 0)
+            {
+                lock (_bountyLock)
+                {
+                    _bountyTempLeaveSent = false;
+                    _bountyTempLeaveNextAt = Monotonic.Now + 5.0;
+                }
+                PersistFarmRecallFlow("bounty_temp_leave_rejected", -1, 0, 0,
+                    new JsonObject { ["opcode"] = "0x30D2", ["error_code"] = errorCode });
+                Log($"Bounty temp leave rejected (error {errorCode}); still on the match region, retrying.", "warn");
+                return;
+            }
+
+            lock (_bountyLock)
+            {
+                _bountyLeftInstance = true;
+                _bountyTempLeaveSent = false;
+                _bountyTempLeaveNextAt = 0;
+            }
+            PersistFarmRecallFlow("bounty_temp_leave_accepted", -1, 0, 0,
+                new JsonObject { ["opcode"] = "0x30D2", ["error_code"] = 0 });
+            Log("Bounty match left in background; Auto Farm resuming on the world map.", "info");
+            RestoreFarmWorldMapAfterBounty();
         }
 
         private void HandleBountyGameEnd(byte[] body)
@@ -13769,6 +14123,43 @@ public sealed class BackendService : IDisposable
                 // The Bounty Ticket payout arrives as an item update just after
                 // the end notice; that update feeds the last-reward number.
                 _bountyRegionId = 0;
+                _bountyLeftInstance = false;
+                _bountyTempLeaveSent = false;
+            }
+
+            RestoreFarmWorldMapAfterBounty();
+        }
+
+        private void RestoreFarmWorldMapAfterBounty()
+        {
+            ulong regionId;
+            uint kingdomId;
+            long x;
+            long y;
+            lock (_farmLock)
+            {
+                regionId = _farmRegionId;
+                kingdomId = _farmKingdomId;
+                x = _farmCastleX;
+                y = _farmCastleY;
+            }
+
+            var game = _game;
+            if (game is null || regionId == 0 || kingdomId == 0)
+                return;
+
+            try
+            {
+                game.Send(Protocol.BuildViewMapRequest(regionId, kingdomId, x, y));
+                _farmLastMapRequestUtc = DateTime.UtcNow;
+                _farmMapRefresh.NoteRequest();
+                _farmWake.Set();
+                Log($"Restored Auto Farm world map region {regionId}, kingdom {kingdomId}.", "debug");
+            }
+            catch (Exception exception) when (exception is IOException or SocketException
+                                               or ObjectDisposedException or InvalidOperationException)
+            {
+                Log($"Could not restore the Auto Farm world map after Bounty: {exception.Message}", "warn");
             }
         }
 
@@ -14560,6 +14951,10 @@ public sealed class BackendService : IDisposable
                     if (_bountyAuto)
                         HandleBountyPairingSucceed(body);
                     break;
+                case Protocol.EatChickenTempLeaveReply:
+                    if (_bountyAuto)
+                        HandleBountyTempLeaveReply(body);
+                    break;
                 case Protocol.EatChickenGameEndDataNotice:
                     if (_bountyAuto)
                         HandleBountyGameEnd(body);
@@ -15192,14 +15587,20 @@ public sealed class BackendService : IDisposable
             if (string.IsNullOrEmpty(session.LoginSession))
                 throw new InvalidOperationException("LoginServer returned no fresh game session.");
             var playerId = session.PlayerId is not null and not 0 ? session.PlayerId.Value : account.Value;
+            var persistedRegionId = ReadPersistedFarmRegionId(capturePath);
             lock (_farmLock)
             {
                 _farmPlayerId = playerId;
                 _farmKingdomId = session.KingdomId is ulong kingdomId && kingdomId <= uint.MaxValue
                     ? (uint)kingdomId
                     : 0;
-                _farmRegionId = 0;
-                _farmMapDataStartupRequested = false;
+                _farmRegionId = persistedRegionId;
+                _farmRegionPersisted = persistedRegionId;
+                _farmRegionLocked = false;
+                _farmLastMapDataRequestUtc = DateTime.MinValue;
+                _farmLastMapDataReceivedUtc = DateTime.MinValue;
+                _farmLastMapDataRegionId = 0;
+                _farmMapDataMismatchRefreshRegion = 0;
                 _farmLastSyncEntitiesUtc = DateTime.MinValue;
                 _farmLastSyncEntityCount = 0;
                 _farmLastSyncCollectNodeCount = 0;
@@ -15235,7 +15636,10 @@ public sealed class BackendService : IDisposable
                 _farmVehicleDisabledSlots.Clear();
                 _farmMarchEntities.Clear();
                 _farmMapMarchIndexes.Clear();
+                _farmHomeMarchEntityIds.Clear();
+                _farmHomeMarchIndexes.Clear();
                 _farmActiveMarches = Array.Empty<Protocol.MapMarchData>();
+                _farmBountyPauseNotified = false;
                 _farmMarchPhases.Clear();
                 _farmMarchTimes.Clear();
                 _farmPendingRecallMarchIndexes.Clear();
@@ -15243,8 +15647,6 @@ public sealed class BackendService : IDisposable
                 _farmMarchSlots.Clear();
                 _farmHumanSimDispatchAt.Clear();
                 _farmHasCastlePosition = false;
-                _farmWaitingMapSinceUtc = DateTime.MinValue;
-                _farmMapUnknownReported = false;
                 _farmLastMapRequestUtc = DateTime.MinValue;
                 _farmLastMapNoticeUtc = DateTime.MinValue;
             }
@@ -15402,6 +15804,8 @@ public sealed class BackendService : IDisposable
                 // A session that came up ends any Auto Connect failure streak.
                 Interlocked.Exchange(ref _autoConnectFailures, 0);
                 StartReader(game);
+                if (_bountyAuto)
+                    EnsureBountyWorker();
                 _onConnected?.Invoke();
                 RequestCityInfo();
                 EmitCityQueueState();
@@ -15579,7 +15983,12 @@ public sealed class BackendService : IDisposable
             lock (_farmLock)
             {
                 _farmRegionId = 0;
-                _farmMapDataStartupRequested = false;
+                _farmRegionPersisted = 0;
+                _farmRegionLocked = false;
+                _farmLastMapDataRequestUtc = DateTime.MinValue;
+                _farmLastMapDataReceivedUtc = DateTime.MinValue;
+                _farmLastMapDataRegionId = 0;
+                _farmMapDataMismatchRefreshRegion = 0;
                 _farmLastSyncEntitiesUtc = DateTime.MinValue;
                 _farmLastSyncEntityCount = 0;
                 _farmLastSyncCollectNodeCount = 0;
@@ -15612,6 +16021,9 @@ public sealed class BackendService : IDisposable
                 _farmOutcomeUnknownSinceUtc.Clear();
                 _farmMarchEntities.Clear();
                 _farmMapMarchIndexes.Clear();
+                _farmBountyPauseNotified = false;
+                _farmHomeMarchEntityIds.Clear();
+                _farmHomeMarchIndexes.Clear();
                 _farmActiveMarches = Array.Empty<Protocol.MapMarchData>();
                 _farmMarchPhases.Clear();
                 _farmMarchTimes.Clear();
@@ -15619,8 +16031,6 @@ public sealed class BackendService : IDisposable
                 _farmMarchBusy.Clear();
                 _farmMarchSlots.Clear();
                 _farmHumanSimDispatchAt.Clear();
-                _farmWaitingMapSinceUtc = DateTime.MinValue;
-                _farmMapUnknownReported = false;
                 _farmLastMapNoticeUtc = DateTime.MinValue;
                 _farmLastNoNodeNoticeUtc = DateTime.MinValue;
                 _farmLastMapRequestUtc = DateTime.MinValue;

@@ -265,6 +265,9 @@ public partial class MainWindow : Window
 
     private void RefreshUi()
     {
+        if (_accounts.Count > 0)
+            _autoBounty = _accounts.Any(account => account.BountyAutoEnabled);
+
         EmptyAccountsHint.Visibility = _accounts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var connected = _accounts.Count(a => a.IsConnected);
         var connecting = _accounts.Count(a => a.IsConnecting);
@@ -1278,9 +1281,11 @@ public partial class MainWindow : Window
             return;
         _autoBounty = !_autoBounty;
         var sent = 0;
-        foreach (var account in _accounts.Where(a => a.IsConnected))
+        foreach (var account in _accounts)
         {
-            if (Send(account, new { action = "bounty_auto", account = account.CapturePath, enabled = _autoBounty }))
+            account.BountyAutoEnabled = _autoBounty;
+            if (account.IsConnected &&
+                Send(account, new { action = "bounty_auto", account = account.CapturePath, enabled = _autoBounty }))
                 sent++;
         }
 
@@ -1837,7 +1842,6 @@ public partial class MainWindow : Window
                         Send(account, new { action = "alliance_help_mode", account = account.CapturePath, mode = _helpMode });
                         if (_helpMode != "disabled")
                             Send(account, new { action = "alliance_auto_help", account = account.CapturePath, enabled = true });
-                        Send(account, new { action = "bounty_auto", account = account.CapturePath, enabled = _autoBounty });
                         SendFarmPlanIfEnabled(account);
                     }
                     if (message.TryGetProperty("message", out var connectionMessage) &&
@@ -1910,8 +1914,13 @@ public partial class MainWindow : Window
                         account.UpdateBagItem((uint)changedId, ReadNumber(message, "count"));
                     break;
                 case "bounty_tickets":
-                    if (message.TryGetProperty("tickets", out var tickets) && tickets.TryGetUInt64(out var total))
-                        account.SetBountyTickets(total, message.TryGetProperty("last_reward", out var reward) && reward.TryGetUInt64(out var last) ? last : 0);
+                    if (message.TryGetProperty("tickets", out var tickets) &&
+                        tickets.ValueKind == JsonValueKind.Number &&
+                        tickets.TryGetUInt64(out var total))
+                        account.SetBountyTickets(total,
+                            message.TryGetProperty("last_reward", out var reward) &&
+                            reward.ValueKind == JsonValueKind.Number &&
+                            reward.TryGetUInt64(out var last) ? last : 0);
                     else
                         account.ResetBountyTickets();
                     break;
@@ -1920,7 +1929,11 @@ public partial class MainWindow : Window
                     var bountyState = ReadString(message, "state") ?? "off";
                     var bountyEnabled = message.TryGetProperty("enabled", out var bountyEnabledValue) &&
                                         bountyEnabledValue.ValueKind == JsonValueKind.True;
-                    account.BountyMode = bountyState == "unavailable" ? "unavailable" : bountyEnabled ? "on" : "off";
+                    account.BountyMode = bountyState == "unavailable"
+                        ? "unavailable"
+                        : bountyState == "in_battle"
+                            ? "in_battle"
+                            : bountyEnabled ? "on" : "off";
                     if (bountyState == "unavailable")
                     {
                         AddLog(prefix + Localizer.Instance.Format("TextBountyOffAccountError"),
@@ -2310,6 +2323,7 @@ public partial class MainWindow : Window
                     var farmMessage = farmStatus switch
                     {
                         "started" => Localizer.Instance["AutoFarmRunning"],
+                        "waiting_map" when !string.IsNullOrEmpty(statusDetail) => statusDetail,
                         "waiting_map" => Localizer.Instance["AutoFarmWaitingMap"],
                         "stopped" => Localizer.Instance["AutoFarmStopped"],
                         "active" => Localizer.Instance.Format("AutoFarmAlreadyActive", slotNumber),
