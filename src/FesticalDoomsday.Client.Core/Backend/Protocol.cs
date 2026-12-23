@@ -863,6 +863,7 @@ public static class Protocol
     public const ushort CarportBaseNotice = 0x3256;
     public const ushort Move = 0x2790;
     public const ushort MoveAck = 0x2791;
+    public const ushort KickoutNotice = 0x27A5;
     public const ushort UpdateMarchNotice = 0x2793;
     /// <summary><c>MsgGS2CLMarchRemoveNotice</c>: the server frees a march slot (field 1 = MarchIndex). Authoritative "this army is home" signal.</summary>
     public const ushort MarchRemoveNotice = 0x2794;
@@ -4985,6 +4986,13 @@ public static class Protocol
             Marches = marches,
             Carriages = carriages
         };
+    }
+
+    public static int ParseKickoutReason(byte[] body)
+    {
+        var fields = Parse(body);
+        var reason = GetVarint(fields, LayoutField("MsgGS2CLKickoutNotice", "Reason", 1));
+        return reason > int.MaxValue ? int.MaxValue : (int)reason;
     }
 
     public static CreateMarchResult ParseCreateMarchReply(byte[] body)

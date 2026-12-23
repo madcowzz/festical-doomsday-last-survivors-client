@@ -267,6 +267,9 @@ public static class ApiEndpoints
                 var retries = request.Retries is { } retryCount
                     ? Math.Clamp(retryCount, 1, 20)
                     : 5;
+                var duplicateLoginMinutes = request.DuplicateLoginMinutes is { } duplicateLogin
+                    ? Math.Clamp(duplicateLogin, 0, 1440)
+                    : 0;
 
                 return SendCommand(backend, "configure_auto_reconnect", new
                 {
@@ -274,7 +277,8 @@ public static class ApiEndpoints
                     account,
                     enabled = request.Enabled.Value,
                     timeout_seconds = timeoutSeconds,
-                    retries
+                    retries,
+                    duplicate_login_minutes = duplicateLoginMinutes
                 });
             })
             .WithName("ConfigureAccountReconnect")

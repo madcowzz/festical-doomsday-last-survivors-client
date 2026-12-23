@@ -20,6 +20,7 @@ public sealed class ReconnectRequest
     public bool? Enabled { get; init; }
     public int? TimeoutSeconds { get; init; }
     public int? Retries { get; init; }
+    public int? DuplicateLoginMinutes { get; init; }
 }
 
 public sealed class AccountEnabledRequest

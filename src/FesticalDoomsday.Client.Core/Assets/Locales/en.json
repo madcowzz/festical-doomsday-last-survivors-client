@@ -218,6 +218,7 @@
     "TextAutoReconnectSetForSelected": "Auto Reconnect {0} for {1} selected account(s)",
     "ReconnectTimeout": "Reconnect timeout (seconds)",
     "ReconnectRetries": "Maximum reconnect attempts",
+    "ReconnectDuplicateLogin": "On duplicate login, reconnect after (minutes, 0 = off)",
     "AccountNameLabel": "Account name",
     "AccountNamePlaceholder": "Custom account name",
     "AccountSettingsTip": "Configure automation settings for this account",

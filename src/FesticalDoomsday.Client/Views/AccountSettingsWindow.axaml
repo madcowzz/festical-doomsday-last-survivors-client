@@ -97,6 +97,10 @@
                         <TextBlock Text="{loc:Loc Key=ReconnectRetries}" VerticalAlignment="Center" />
                         <TextBox x:Name="ReconnectRetriesBox" Grid.Column="1" HorizontalContentAlignment="Right" />
                     </Grid>
+                    <Grid ColumnDefinitions="*,140" Margin="0,2">
+                        <TextBlock Text="{loc:Loc Key=ReconnectDuplicateLogin}" VerticalAlignment="Center" />
+                        <TextBox x:Name="DuplicateLoginReconnectBox" Grid.Column="1" HorizontalContentAlignment="Right" />
+                    </Grid>
                 </StackPanel>
             </Border>
 

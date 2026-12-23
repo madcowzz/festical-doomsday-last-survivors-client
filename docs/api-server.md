@@ -88,7 +88,7 @@ OpenAPI: `GET /api/v1/openapi.json`.
 | Remove account | `DELETE /api/v1/accounts?account=path` | — | `remove` |
 | Connect | `POST /api/v1/accounts/connect` | `{ "account", "capturePath"?, "customServerHost"? }` | `connect` |
 | Disconnect | `POST /api/v1/accounts/disconnect` | `{ "account" }` | `disconnect` |
-| Per-account Auto Reconnect | `POST /api/v1/accounts/reconnect` | `{ "account", "enabled", "timeoutSeconds"?, "retries"? }` | `configure_auto_reconnect` |
+| Per-account Auto Reconnect | `POST /api/v1/accounts/reconnect` | `{ "account", "enabled", "timeoutSeconds"?, "retries"?, "duplicateLoginMinutes"? }` | `configure_auto_reconnect` |
 | Bag | `POST /api/v1/accounts/bag` | `{ "account" }` | `bag_items` |
 | Use item | `POST /api/v1/accounts/items/use` | `{ "account", "itemId", "count" }` | `item_use` |
 | Statistics | `POST /api/v1/accounts/statistics` | `{ "account" }` | `account_stats` |

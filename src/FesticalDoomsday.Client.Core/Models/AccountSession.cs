@@ -46,6 +46,7 @@ public sealed class AccountSession : INotifyPropertyChanged
     private bool _autoReconnectEnabled;
     private int _autoReconnectTimeoutSeconds = 10;
     private int _autoReconnectRetries = 5;
+    private int _duplicateLoginReconnectMinutes;
     private string _customName = string.Empty;
     private string _accountId = string.Empty;
     private bool _playerKnown;
@@ -128,6 +129,9 @@ public sealed class AccountSession : INotifyPropertyChanged
             if (document.RootElement.TryGetProperty("auto_reconnect_retries", out var retries) &&
                 retries.ValueKind == System.Text.Json.JsonValueKind.Number && retries.TryGetInt32(out var retryValue))
                 _autoReconnectRetries = Math.Clamp(retryValue, 1, 20);
+            if (document.RootElement.TryGetProperty("auto_reconnect_duplicate_login_minutes", out var duplicateLogin) &&
+                duplicateLogin.ValueKind == System.Text.Json.JsonValueKind.Number && duplicateLogin.TryGetInt32(out var duplicateValue))
+                _duplicateLoginReconnectMinutes = Math.Clamp(duplicateValue, 0, 1440);
         }
         catch
         {
@@ -358,21 +362,31 @@ public sealed class AccountSession : INotifyPropertyChanged
         }
     }
 
+    public int DuplicateLoginReconnectMinutes
+    {
+        get => _duplicateLoginReconnectMinutes;
+        set
+        {
+            var next = Math.Clamp(value, 0, 1440);
+            if (Set(ref _duplicateLoginReconnectMinutes, next))
+                PersistPerAccountAutomation();
+        }
+    }
+
     public void PersistPerAccountAutomation()
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["alliance_help_mode"] = AllianceHelpMode;
-            root["bounty_auto_enabled"] = BountyAutoEnabled;
-            root["refinery_auto_enabled"] = RefineryAutoEnabled;
-            root["auto_reconnect_enabled"] = AutoReconnectEnabled;
-            root["auto_reconnect_timeout_seconds"] = AutoReconnectTimeoutSeconds;
-            root["auto_reconnect_retries"] = AutoReconnectRetries;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["alliance_help_mode"] = AllianceHelpMode;
+                root["bounty_auto_enabled"] = BountyAutoEnabled;
+                root["refinery_auto_enabled"] = RefineryAutoEnabled;
+                root["auto_reconnect_enabled"] = AutoReconnectEnabled;
+                root["auto_reconnect_timeout_seconds"] = AutoReconnectTimeoutSeconds;
+                root["auto_reconnect_retries"] = AutoReconnectRetries;
+                root["auto_reconnect_duplicate_login_minutes"] = DuplicateLoginReconnectMinutes;
+            });
         }
         catch
         {

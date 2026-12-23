@@ -21,6 +21,7 @@ internal sealed class BackendCommand
     public bool? Enabled { get; init; }
     public int? TimeoutSeconds { get; init; }
     public int? Retries { get; init; }
+    public int? DuplicateLoginMinutes { get; init; }
     public string? Mode { get; init; }
     /// <summary>GrowUP target: also run the Research Lab queue.</summary>
     public bool? Research { get; init; }
@@ -88,6 +89,10 @@ internal sealed class BackendCommand
                 Retries = root.TryGetProperty("retries", out var retries) &&
                           retries.ValueKind == JsonValueKind.Number && retries.TryGetInt32(out var retryValue)
                     ? retryValue
+                    : null,
+                DuplicateLoginMinutes = root.TryGetProperty("duplicate_login_minutes", out var duplicateLogin) &&
+                                        duplicateLogin.ValueKind == JsonValueKind.Number && duplicateLogin.TryGetInt32(out var duplicateLoginValue)
+                    ? duplicateLoginValue
                     : null,
                 Mode = GetString(root, "mode"),
                 Research = root.TryGetProperty("research", out var research) &&
@@ -1696,8 +1701,10 @@ public sealed class BackendService : IDisposable
         // retry queued by an abandoned chain (turned off in the meantime)
         // from one that still belongs to the current chain.
         private volatile bool _autoConnect;
+        private volatile bool _suppressAutoReconnectAfterDuplicateLogin;
         private int _autoReconnectTimeoutSeconds = 10;
         private int _autoReconnectRetries = 5;
+        private int _duplicateLoginReconnectMinutes;
         private int _autoConnectQueued;
         private int _autoConnectGeneration;
         private int _autoConnectFailures;
@@ -2051,7 +2058,8 @@ public sealed class BackendService : IDisposable
                     ConfigureAutoReconnect(command.CapturePath ?? Id,
                         command.Enabled,
                         command.TimeoutSeconds,
-                        command.Retries);
+                        command.Retries,
+                        command.DuplicateLoginMinutes);
                     break;
                 case "auto_connect":
                     HandleAutoConnect(command.AutoConnectGeneration);
@@ -3471,6 +3479,7 @@ public sealed class BackendService : IDisposable
                 // TTL is dropped so it can be rediscovered as free.
                 _farmNodes.EvictStale(now);
             }
+            PersistFarmRegionIfKnown();
 
             if (entities.Count > 0)
                 _farmWake.Set();
@@ -3483,7 +3492,6 @@ public sealed class BackendService : IDisposable
                 foreach (var castle in castles)
                     _castles[castle.PlayerId] = castle;
             }
-            PersistFarmRegionIfKnown();
 
             EmitTransportInfo();
         }
@@ -14171,6 +14179,56 @@ public sealed class BackendService : IDisposable
                 "Bounty march was eliminated; waiting for the match to end.");
         }
 
+        private void HandleKickoutNotice(byte[] body)
+        {
+            int reason;
+            try
+            {
+                reason = Protocol.ParseKickoutReason(body);
+            }
+            catch (ProtocolError exception)
+            {
+                Log($"Could not decode GameServer kickout notice: {exception.Message}", "warn");
+                return;
+            }
+
+            var reasonName = reason switch
+            {
+                0 => "Normal",
+                1 => "DuplicateLogin",
+                2 => "LoginFail",
+                3 => "DataServerDisconnect",
+                4 => "UserServerDisconnect",
+                5 => "ServerShutDown",
+                6 => "ServerRemove",
+                7 => "KeepLiveTimeout",
+                8 => "BanAccount",
+                9 => "AntiIndulgence",
+                10 => "InvalidMessage",
+                11 => "FloodMessage",
+                12 => "InvalidFirstMessage",
+                13 => "Emigration",
+                14 => "Gm",
+                15 => "Protect",
+                16 => "BeManagedOperateTimeOut",
+                17 => "CloseAccount",
+                _ => "Unknown"
+            };
+            if (reason == 1)
+            {
+                _suppressAutoReconnectAfterDuplicateLogin = true;
+                var delayMinutes = Volatile.Read(ref _duplicateLoginReconnectMinutes);
+                Log(delayMinutes > 0 && _autoConnect
+                        ? $"GameServer kickout notice: Reason={reasonName} ({reason}); Auto Reconnect scheduled after {delayMinutes} minute(s)."
+                        : $"GameServer kickout notice: Reason={reasonName} ({reason}); Auto Reconnect skipped for this disconnect.",
+                    "warn");
+                return;
+            }
+
+            Log($"GameServer kickout notice: Reason={reasonName} ({reason}).",
+                reason == 0 ? "info" : "warn");
+        }
+
         private static double RandomDelay(double minSeconds, double maxSeconds) =>
             minSeconds + Random.Shared.NextDouble() * Math.Max(0.0, maxSeconds - minSeconds);
 
@@ -14963,6 +15021,9 @@ public sealed class BackendService : IDisposable
                     if (_bountyAuto)
                         HandleBountyPlayerDead();
                     break;
+                case Protocol.KickoutNotice:
+                    HandleKickoutNotice(body);
+                    break;
             }
 
             if (opcode is Protocol.GuildJoinReply or Protocol.GuildQuitReply or Protocol.GuildJoinNotice
@@ -15337,7 +15398,16 @@ public sealed class BackendService : IDisposable
                     });
                     // With Auto Connect on the account is brought straight
                     // back; queued last, after the dead session is cleaned up.
-                    ScheduleAutoConnect();
+                    // A DuplicateLogin kickout means another session took over:
+                    // reconnecting would fight it, so keep the account offline.
+                    if (!_suppressAutoReconnectAfterDuplicateLogin)
+                        ScheduleAutoConnect();
+                    else
+                    {
+                        Volatile.Write(ref _autoConnectQueued, 0);
+                        if (_autoConnect)
+                            ScheduleDuplicateLoginReconnect();
+                    }
                 }
             })
             { IsBackground = true, Name = $"recv-{Id}" };
@@ -15395,6 +15465,7 @@ public sealed class BackendService : IDisposable
 
         private bool ConnectCore(string capturePath, string? customServerHost, Func<bool> superseded)
         {
+            _suppressAutoReconnectAfterDuplicateLogin = false;
             // One time budget for the whole attempt: no single step may take
             // longer than what is left, so a slow or unreachable route can
             // not hold the account (and its connect slot) for minutes.
@@ -16098,9 +16169,10 @@ public sealed class BackendService : IDisposable
         // ---- Auto Connect ----------------------------------------------------
 
         public void ConfigureAutoReconnect(string capturePath,
-            bool? enabled = null, int? timeoutSeconds = null, int? retries = null)
+            bool? enabled = null, int? timeoutSeconds = null, int? retries = null,
+            int? duplicateLoginMinutes = null)
         {
-            if (enabled is null || timeoutSeconds is null || retries is null)
+            if (enabled is null || timeoutSeconds is null || retries is null || duplicateLoginMinutes is null)
             {
                 try
                 {
@@ -16114,6 +16186,9 @@ public sealed class BackendService : IDisposable
                     if (root.TryGetProperty("auto_reconnect_retries", out var retriesElement) &&
                         retriesElement.ValueKind == JsonValueKind.Number && retriesElement.TryGetInt32(out var storedRetriesValue))
                         retries ??= storedRetriesValue;
+                    if (root.TryGetProperty("auto_reconnect_duplicate_login_minutes", out var duplicateElement) &&
+                        duplicateElement.ValueKind == JsonValueKind.Number && duplicateElement.TryGetInt32(out var storedDuplicateValue))
+                        duplicateLoginMinutes ??= storedDuplicateValue;
                 }
                 catch
                 {
@@ -16123,26 +16198,18 @@ public sealed class BackendService : IDisposable
 
             var timeoutValue = Math.Clamp(timeoutSeconds ?? 10, 1, 300);
             var retryValue = Math.Clamp(retries ?? 5, 1, 20);
+            var duplicateValue = Math.Clamp(duplicateLoginMinutes ?? 0, 0, 1440);
             Volatile.Write(ref _autoReconnectTimeoutSeconds, timeoutValue);
             Volatile.Write(ref _autoReconnectRetries, retryValue);
+            Volatile.Write(ref _duplicateLoginReconnectMinutes, duplicateValue);
 
-            try
+            AccountStore.TryUpdateAccountJson(capturePath, root =>
             {
-                var root = JsonNode.Parse(File.ReadAllText(capturePath)) as JsonObject;
-                if (root is not null)
-                {
-                    root["auto_reconnect_enabled"] = enabled == true;
-                    root["auto_reconnect_timeout_seconds"] = timeoutValue;
-                    root["auto_reconnect_retries"] = retryValue;
-                    File.WriteAllText(capturePath,
-                        root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
-                        new System.Text.UTF8Encoding(false));
-                }
-            }
-            catch
-            {
-                // Runtime policy remains valid if the account JSON is temporarily unavailable.
-            }
+                root["auto_reconnect_enabled"] = enabled == true;
+                root["auto_reconnect_timeout_seconds"] = timeoutValue;
+                root["auto_reconnect_retries"] = retryValue;
+                root["auto_reconnect_duplicate_login_minutes"] = duplicateValue;
+            });
 
             SetAutoConnect(enabled == true);
         }
@@ -16187,6 +16254,46 @@ public sealed class BackendService : IDisposable
         }
 
         /// <summary>
+        /// After a DuplicateLogin kickout, wait the configured number of
+        /// minutes before reconnecting so another device/session can be used
+        /// without the bot taking the account back immediately. A manual
+        /// connect, disconnect, Auto Reconnect off, or shutdown cancels it.
+        /// </summary>
+        private void ScheduleDuplicateLoginReconnect()
+        {
+            var minutes = Volatile.Read(ref _duplicateLoginReconnectMinutes);
+            if (minutes <= 0)
+                return;
+            var generation = Volatile.Read(ref _autoConnectGeneration);
+            _ = Task.Run(async () =>
+            {
+                var deadline = DateTime.UtcNow.AddMinutes(minutes);
+                while (!_shutdown)
+                {
+                    if (!_autoConnect ||
+                        generation != Volatile.Read(ref _autoConnectGeneration) ||
+                        !_suppressAutoReconnectAfterDuplicateLogin ||
+                        Volatile.Read(ref _duplicateLoginReconnectMinutes) <= 0)
+                        return;
+
+                    var remaining = deadline - DateTime.UtcNow;
+                    if (remaining <= TimeSpan.Zero)
+                        break;
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(remaining.TotalSeconds, 5.0)));
+                }
+
+                if (_shutdown || !_autoConnect ||
+                    generation != Volatile.Read(ref _autoConnectGeneration) ||
+                    !_suppressAutoReconnectAfterDuplicateLogin ||
+                    _game is not null)
+                    return;
+
+                _suppressAutoReconnectAfterDuplicateLogin = false;
+                ScheduleAutoConnect();
+            });
+        }
+
+        /// <summary>
         /// Command thread: connect the account if Auto Connect is still on
         /// and it is still offline. A failed attempt is not the end — the
         /// next one is queued after <see cref="AutoConnectRetryDelay"/>.
@@ -16196,7 +16303,7 @@ public sealed class BackendService : IDisposable
             if (generation != Volatile.Read(ref _autoConnectGeneration))
                 return; // queued before Auto Connect was turned off again
 
-            if (!_autoConnect || _shutdown || _game is not null)
+            if (!_autoConnect || _shutdown || _game is not null || _suppressAutoReconnectAfterDuplicateLogin)
             {
                 Volatile.Write(ref _autoConnectQueued, 0);
                 return;

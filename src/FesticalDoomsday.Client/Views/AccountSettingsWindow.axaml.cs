@@ -10,7 +10,7 @@ namespace FesticalDoomsday.Client.Views;
 
 public sealed record AccountSettingsResult(string CustomName, string HelpMode, bool AutoFarm,
     bool Bounty, bool Refinery, bool CustomServer, bool AutoReconnect,
-    int AutoReconnectTimeoutSeconds, int AutoReconnectRetries);
+    int AutoReconnectTimeoutSeconds, int AutoReconnectRetries, int DuplicateLoginReconnectMinutes);
 
 public partial class AccountSettingsWindow : Window
 {
@@ -39,6 +39,7 @@ public partial class AccountSettingsWindow : Window
         AutoReconnectSwitch.IsChecked = account.AutoReconnectEnabled;
         ReconnectTimeoutBox.Text = account.AutoReconnectTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
         ReconnectRetriesBox.Text = account.AutoReconnectRetries.ToString(CultureInfo.InvariantCulture);
+        DuplicateLoginReconnectBox.Text = account.DuplicateLoginReconnectMinutes.ToString(CultureInfo.InvariantCulture);
         CustomServerLabelText.Text = string.IsNullOrWhiteSpace(account.CustomServerHost)
             ? Localizer.Instance["CustomServerLabelShort"]
             : $"{Localizer.Instance["CustomServerLabelShort"]} · {account.CustomServerHost}";
@@ -74,6 +75,10 @@ public partial class AccountSettingsWindow : Window
             CultureInfo.InvariantCulture, out var parsedRetries)
             ? Math.Clamp(parsedRetries, 1, 20)
             : 5;
+        var duplicateLoginMinutes = int.TryParse(DuplicateLoginReconnectBox.Text, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out var parsedDuplicateLoginMinutes)
+            ? Math.Clamp(parsedDuplicateLoginMinutes, 0, 1440)
+            : 0;
 
         Result = new AccountSettingsResult(
             CustomNameTextBox.Text?.Trim() ?? string.Empty,
@@ -84,7 +89,8 @@ public partial class AccountSettingsWindow : Window
             CustomServerSwitch.IsChecked == true,
             AutoReconnectSwitch.IsChecked == true,
             timeout,
-            retries);
+            retries,
+            duplicateLoginMinutes);
         Close(Result);
     }
 
