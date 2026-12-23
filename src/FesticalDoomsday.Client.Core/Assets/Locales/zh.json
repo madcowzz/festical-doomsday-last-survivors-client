@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm 已开启并正在采集 — 打开面板查看",
     "AutoFarmReady": "Auto Farm 就绪",
     "AutoFarmNotReady": "Auto Farm 未就绪",
-    "AutoFarmChipRunning": "Auto Farm 运行中",
     "AutoFarmChipTipReady": "此账号已保存完整军队列表。工具栏的启动 AutoFarm 按钮会启动它。点击编辑列表。",
     "AutoFarmChipTipNotReady": "还没有保存的军队列表。点击选择英雄和兵种，然后按保存。",
     "AutoFarmChipTipRunning": "Auto Farm 正在使用此账号保存的军队列表采集。点击打开其面板。",

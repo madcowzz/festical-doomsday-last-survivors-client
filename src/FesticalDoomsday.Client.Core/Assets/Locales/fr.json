@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm est ON et récolte — ouvre le panneau pour le voir",
     "AutoFarmReady": "Auto Farm prêt",
     "AutoFarmNotReady": "Auto Farm pas prêt",
-    "AutoFarmChipRunning": "Auto Farm en cours",
     "AutoFarmChipTipReady": "Une liste d'armée complète est enregistrée pour ce compte. Le bouton Démarrer AutoFarm de la barre d'outils la lancera. Clique pour modifier la liste.",
     "AutoFarmChipTipNotReady": "Pas encore de liste d'armée enregistrée. Clique pour choisir héros et troupes, puis appuie sur Enregistrer.",
     "AutoFarmChipTipRunning": "Auto Farm récolte avec la liste d'armée enregistrée de ce compte. Clique pour ouvrir son panneau.",

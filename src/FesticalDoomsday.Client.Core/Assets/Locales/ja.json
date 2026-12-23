@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto FarmがONで採集中です — パネルを開いて確認できます",
     "AutoFarmReady": "Auto Farm準備完了",
     "AutoFarmNotReady": "Auto Farm未設定",
-    "AutoFarmChipRunning": "Auto Farm実行中",
     "AutoFarmChipTipReady": "このアカウントには完全な部隊リストが保存されています。ツールバーのAutoFarm開始ボタンで開始できます。クリックするとリストを編集します。",
     "AutoFarmChipTipNotReady": "保存された部隊リストはまだありません。クリックしてヒーローと部隊を選び、保存を押してください。",
     "AutoFarmChipTipRunning": "保存済みの部隊リストでこのアカウントのAuto Farmが採集中です。クリックするとパネルを開きます。",

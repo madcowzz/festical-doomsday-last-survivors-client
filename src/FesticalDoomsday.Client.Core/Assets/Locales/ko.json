@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm이 켜져 있고 채집 중입니다. 패널을 열어 확인하세요",
     "AutoFarmReady": "Auto Farm 준비됨",
     "AutoFarmNotReady": "Auto Farm 준비 안 됨",
-    "AutoFarmChipRunning": "Auto Farm 실행 중",
     "AutoFarmChipTipReady": "이 계정에 저장된 부대 목록이 있습니다. 툴바의 AutoFarm 시작 버튼으로 시작할 수 있습니다. 클릭하면 목록을 편집합니다.",
     "AutoFarmChipTipNotReady": "아직 저장된 부대 목록이 없습니다. 클릭하여 영웅과 병력을 선택한 뒤 저장을 누르세요.",
     "AutoFarmChipTipRunning": "Auto Farm이 이 계정의 저장된 부대 목록으로 채집 중입니다. 클릭하면 패널이 열립니다.",

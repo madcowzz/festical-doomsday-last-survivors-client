@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm चालू है और संसाधन जमा कर रहा है — देखने के लिए पैनल खोलें",
     "AutoFarmReady": "Auto Farm तैयार",
     "AutoFarmNotReady": "Auto Farm तैयार नहीं",
-    "AutoFarmChipRunning": "Auto Farm चल रहा है",
     "AutoFarmChipTipReady": "इस अकाउंट के लिए पूरी आर्मी सूची सेव है। टूलबार का AutoFarm शुरू करें बटन इसे चलाएगा। सूची बदलने के लिए क्लिक करें।",
     "AutoFarmChipTipNotReady": "अभी कोई सेव आर्मी सूची नहीं। हीरो और ट्रूप चुनने के लिए क्लिक करें, फिर सेव दबाएँ।",
     "AutoFarmChipTipRunning": "Auto Farm इस अकाउंट की सेव आर्मी सूची से संसाधन जमा कर रहा है। पैनल खोलने के लिए क्लिक करें।",

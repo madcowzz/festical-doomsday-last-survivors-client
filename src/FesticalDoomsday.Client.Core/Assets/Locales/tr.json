@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm AÇIK ve topluyor — görmek için paneli aç",
     "AutoFarmReady": "Auto Farm Hazır",
     "AutoFarmNotReady": "Auto Farm Hazır Değil",
-    "AutoFarmChipRunning": "Auto Farm Çalışıyor",
     "AutoFarmChipTipReady": "Bu hesap için eksiksiz bir ordu listesi kayıtlı. Araç çubuğundaki AutoFarm'i Başlat düğmesi onu başlatır. Listeyi düzenlemek için tıkla.",
     "AutoFarmChipTipNotReady": "Henüz kayıtlı ordu listesi yok. Tıkla, kahramanları ve birlikleri seç, sonra Kaydet'e bas.",
     "AutoFarmChipTipRunning": "Auto Farm bu hesabın kayıtlı ordu listesiyle topluyor. Panelini açmak için tıkla.",

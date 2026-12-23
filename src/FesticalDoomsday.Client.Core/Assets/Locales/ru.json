@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm включён и собирает ресурсы — откройте панель, чтобы увидеть",
     "AutoFarmReady": "Auto Farm готов",
     "AutoFarmNotReady": "Auto Farm не готов",
-    "AutoFarmChipRunning": "Auto Farm работает",
     "AutoFarmChipTipReady": "Для этого аккаунта сохранён полный список войск. Кнопка «Запустить AutoFarm» на панели запустит его. Нажмите, чтобы изменить список.",
     "AutoFarmChipTipNotReady": "Сохранённого списка войск ещё нет. Нажмите, чтобы выбрать героев и войска, затем нажмите «Сохранить».",
     "AutoFarmChipTipRunning": "Auto Farm собирает ресурсы с сохранённым списком войск этого аккаунта. Нажмите, чтобы открыть панель.",

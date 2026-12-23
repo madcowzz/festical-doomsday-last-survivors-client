@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm เปิดอยู่และกำลังเก็บทรัพยากร — เปิดแผงเพื่อดูรายละเอียด",
     "AutoFarmReady": "Auto Farm พร้อม",
     "AutoFarmNotReady": "Auto Farm ยังไม่พร้อม",
-    "AutoFarmChipRunning": "Auto Farm กำลังทำงาน",
     "AutoFarmChipTipReady": "บันทึกรายชื่อกองทัพครบถ้วนสำหรับบัญชีนี้แล้ว ปุ่มเริ่ม AutoFarm บนแถบเครื่องมือจะเริ่มทำงาน คลิกเพื่อแก้ไขรายการ",
     "AutoFarmChipTipNotReady": "ยังไม่มีรายชื่อกองทัพที่บันทึกไว้ คลิกเพื่อเลือกฮีโร่และกองทัพ แล้วกดบันทึก",
     "AutoFarmChipTipRunning": "Auto Farm กำลังเก็บทรัพยากรด้วยรายชื่อกองทัพที่บันทึกไว้ของบัญชีนี้ คลิกเพื่อเปิดแผง",

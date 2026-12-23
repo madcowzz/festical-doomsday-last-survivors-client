@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm ist AN und sammelt — öffne das Panel, um es zu sehen",
     "AutoFarmReady": "Auto Farm bereit",
     "AutoFarmNotReady": "Auto Farm nicht bereit",
-    "AutoFarmChipRunning": "Auto Farm läuft",
     "AutoFarmChipTipReady": "Eine vollständige Armeeliste ist für dieses Konto gespeichert. Die Schaltfläche AutoFarm starten in der Werkzeugleiste startet sie. Klicke, um die Liste zu bearbeiten.",
     "AutoFarmChipTipNotReady": "Noch keine gespeicherte Armeeliste. Klicke, um Helden und Truppen zu wählen, und drücke dann Speichern.",
     "AutoFarmChipTipRunning": "Auto Farm sammelt mit der gespeicherten Armeeliste dieses Kontos. Klicke, um sein Panel zu öffnen.",

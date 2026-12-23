@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm đang BẬT và đang farm — mở bảng để xem",
     "AutoFarmReady": "Auto Farm sẵn sàng",
     "AutoFarmNotReady": "Auto Farm chưa sẵn sàng",
-    "AutoFarmChipRunning": "Auto Farm đang chạy",
     "AutoFarmChipTipReady": "Danh sách quân hoàn chỉnh đã được lưu cho tài khoản này. Nút Start AutoFarm trên thanh công cụ sẽ bắt đầu. Nhấn để chỉnh danh sách.",
     "AutoFarmChipTipNotReady": "Chưa có danh sách quân nào được lưu. Nhấn để chọn tướng và lính, rồi nhấn Lưu.",
     "AutoFarmChipTipRunning": "Auto Farm đang farm bằng danh sách quân đã lưu của tài khoản này. Nhấn để mở bảng của nó.",

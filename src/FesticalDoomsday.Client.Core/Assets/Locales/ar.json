@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm مفعّل ويجمع — افتح اللوحة لرؤيته",
     "AutoFarmReady": "Auto Farm جاهز",
     "AutoFarmNotReady": "Auto Farm غير جاهز",
-    "AutoFarmChipRunning": "Auto Farm قيد التشغيل",
     "AutoFarmChipTipReady": "قائمة جيش كاملة محفوظة لهذا الحساب. سيبدأها زر بدء AutoFarm في شريط الأدوات. انقر لتعديل القائمة.",
     "AutoFarmChipTipNotReady": "لا توجد قائمة جيش محفوظة بعد. انقر لاختيار الأبطال والقوات ثم اضغط حفظ.",
     "AutoFarmChipTipRunning": "Auto Farm يجمع بقائمة الجيش المحفوظة لهذا الحساب. انقر لفتح لوحته.",

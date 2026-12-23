@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "Auto Farm está ON y recolectando — abre el panel para verlo",
     "AutoFarmReady": "Auto Farm listo",
     "AutoFarmNotReady": "Auto Farm no listo",
-    "AutoFarmChipRunning": "Auto Farm en ejecución",
     "AutoFarmChipTipReady": "Hay una lista de ejército completa guardada para esta cuenta. El botón Iniciar AutoFarm de la barra de herramientas la pondrá en marcha. Haz clic para editar la lista.",
     "AutoFarmChipTipNotReady": "Todavía no hay ninguna lista de ejército guardada. Haz clic para elegir héroes y tropas y pulsa Guardar.",
     "AutoFarmChipTipRunning": "Auto Farm está recolectando con la lista de ejército guardada de esta cuenta. Haz clic para abrir su panel.",

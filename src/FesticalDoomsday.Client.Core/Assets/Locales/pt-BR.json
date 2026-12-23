@@ -333,7 +333,6 @@
     "AutoFarmTipRunning": "O Auto Farm está ATIVADO e coletando — abra o painel para ver",
     "AutoFarmReady": "Auto Farm pronto",
     "AutoFarmNotReady": "Auto Farm não está pronto",
-    "AutoFarmChipRunning": "Auto Farm em execução",
     "AutoFarmChipTipReady": "Uma lista de exército completa está salva para esta conta. O botão Iniciar AutoFarm da barra de ferramentas vai iniciá-la. Clique para editar a lista.",
     "AutoFarmChipTipNotReady": "Ainda não há lista de exército salva. Clique para escolher heróis e tropas e pressione Salvar.",
     "AutoFarmChipTipRunning": "O Auto Farm está coletando com a lista de exército salva desta conta. Clique para abrir o painel dela.",
