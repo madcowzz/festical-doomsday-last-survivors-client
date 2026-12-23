@@ -15081,7 +15081,7 @@ public sealed class BackendService : IDisposable
 
             if (!File.Exists(capturePath))
                 throw new ArgumentException("captured_f3.json not found. Import a capture file first.");
-            using var captureDocument = JsonDocument.Parse(File.ReadAllText(capturePath));
+            using var captureDocument = JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
             var capture = captureDocument.RootElement;
             var request = capture.TryGetProperty("ls_request", out var requestElement) &&
                           requestElement.ValueKind == JsonValueKind.Object
@@ -15694,7 +15694,7 @@ public sealed class BackendService : IDisposable
             {
                 try
                 {
-                    using var document = JsonDocument.Parse(File.ReadAllText(capturePath));
+                    using var document = JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
                     var root = document.RootElement;
                     enabled ??= root.TryGetProperty("auto_reconnect_enabled", out var enabledElement) &&
                                 enabledElement.ValueKind == JsonValueKind.True;

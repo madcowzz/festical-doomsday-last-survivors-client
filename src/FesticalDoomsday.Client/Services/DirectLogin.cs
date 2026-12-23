@@ -31,7 +31,7 @@ public sealed class DirectLogin
         {
             try
             {
-                using var document = JsonDocument.Parse(File.ReadAllText(existingCapturePath));
+                using var document = JsonDocument.Parse(AccountStore.ReadAccountJsonText(existingCapturePath));
                 var root = document.RootElement;
                 if (root.TryGetProperty("ls_request", out var request))
                 {
@@ -73,7 +73,7 @@ public sealed class DirectLogin
 
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(capturePath));
+            using var document = JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
             if (!document.RootElement.TryGetProperty("igg_cookie_jar", out var jar) ||
                 jar.ValueKind != JsonValueKind.Array)
             {
@@ -145,62 +145,48 @@ public sealed class DirectLogin
             capturePath = Path.GetFullPath(Path.Combine(accountDirectory, $"{accountId}.json"));
         }
 
-        JsonObject accountJson;
-        if (File.Exists(capturePath))
-        {
-            var original = File.ReadAllText(capturePath);
-            var backup = capturePath + ".bak";
-            File.Copy(capturePath, backup, overwrite: true);
-            accountJson = JsonNode.Parse(original) as JsonObject
-                          ?? throw new InvalidDataException("Account JSON root must be an object.");
-        }
-        else
-        {
-            accountJson = new JsonObject();
-        }
-
-        var loginRequest = accountJson["ls_request"] as JsonObject ?? new JsonObject();
-        loginRequest["account"] = accountId;
-        loginRequest["web_session"] = accessToken;
-        loginRequest["udid"] = udid;
-        loginRequest["uiid"] = uiid;
-        loginRequest["game_id"] = gameId;
-        accountJson["ls_request"] = loginRequest;
-        accountJson["web_session"] = accessToken;
-        if (cookieJar is not null)
-        {
-            var savedCookies = new JsonArray();
-            foreach (var cookie in cookieJar)
-            {
-                if (cookie.Expired)
-                    continue;
-
-                savedCookies.Add(new JsonObject
-                {
-                    ["name"] = cookie.Name,
-                    ["value"] = cookie.Value,
-                    ["domain"] = cookie.Domain,
-                    ["path"] = cookie.Path,
-                    ["expires"] = cookie.Expires == DateTime.MinValue
-                        ? null
-                        : JsonValue.Create(cookie.Expires.ToUniversalTime()),
-                    ["httpOnly"] = cookie.HttpOnly,
-                    ["secure"] = cookie.Secure,
-                    ["session"] = cookie.Expires == DateTime.MinValue
-                });
-            }
-            accountJson["igg_cookie_jar"] = savedCookies;
-        }
-        if (!string.IsNullOrWhiteSpace(email))
-            accountJson["igg_email"] = email.Trim();
-        accountJson["device_id"] = accountJson["device_id"]?.GetValue<string>()
-                                     ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-
-        var output = new JsonSerializerOptions { WriteIndented = true };
         Directory.CreateDirectory(Path.GetDirectoryName(capturePath)!);
-        File.WriteAllText(capturePath,
-            accountJson.ToJsonString(output) + Environment.NewLine,
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var saved = AccountStore.TryUpdateAccountJson(capturePath, accountJson =>
+        {
+            var loginRequest = accountJson["ls_request"] as JsonObject ?? new JsonObject();
+            loginRequest["account"] = accountId;
+            loginRequest["web_session"] = accessToken;
+            loginRequest["udid"] = udid;
+            loginRequest["uiid"] = uiid;
+            loginRequest["game_id"] = gameId;
+            accountJson["ls_request"] = loginRequest;
+            accountJson["web_session"] = accessToken;
+            if (cookieJar is not null)
+            {
+                var savedCookies = new JsonArray();
+                foreach (var cookie in cookieJar)
+                {
+                    if (cookie.Expired)
+                        continue;
+
+                    savedCookies.Add(new JsonObject
+                    {
+                        ["name"] = cookie.Name,
+                        ["value"] = cookie.Value,
+                        ["domain"] = cookie.Domain,
+                        ["path"] = cookie.Path,
+                        ["expires"] = cookie.Expires == DateTime.MinValue
+                            ? null
+                            : JsonValue.Create(cookie.Expires.ToUniversalTime()),
+                        ["httpOnly"] = cookie.HttpOnly,
+                        ["secure"] = cookie.Secure,
+                        ["session"] = cookie.Expires == DateTime.MinValue
+                    });
+                }
+                accountJson["igg_cookie_jar"] = savedCookies;
+            }
+            if (!string.IsNullOrWhiteSpace(email))
+                accountJson["igg_email"] = email.Trim();
+            accountJson["device_id"] = accountJson["device_id"]?.GetValue<string>()
+                                         ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        }, createIfMissing: true);
+        if (!saved)
+            throw new InvalidDataException("Account JSON file could not be read or updated.");
 
         return new DirectLoginResult(capturePath, accountId);
     }

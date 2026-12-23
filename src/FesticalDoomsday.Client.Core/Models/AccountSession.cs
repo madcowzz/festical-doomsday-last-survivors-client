@@ -73,7 +73,7 @@ public sealed class AccountSession : INotifyPropertyChanged
         CapturePath = capturePath;
         try
         {
-            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(capturePath));
+            using var document = System.Text.Json.JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
             if (document.RootElement.TryGetProperty("festical_status", out var status) &&
                 status.ValueKind == System.Text.Json.JsonValueKind.String)
             {
@@ -264,13 +264,11 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["custom_server_host"] = CustomServerHost;
-            root["use_custom_server"] = UseCustomServer;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["custom_server_host"] = CustomServerHost;
+                root["use_custom_server"] = UseCustomServer;
+            });
         }
         catch
         {
@@ -282,15 +280,13 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            if (string.IsNullOrEmpty(CustomName))
-                root.Remove("custom_name");
-            else
-                root["custom_name"] = CustomName;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                if (string.IsNullOrEmpty(CustomName))
+                    root.Remove("custom_name");
+                else
+                    root["custom_name"] = CustomName;
+            });
         }
         catch
         {
@@ -419,15 +415,13 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            if (string.IsNullOrEmpty(_loginStatus))
-                root.Remove("festical_status");
-            else
-                root["festical_status"] = _loginStatus;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                if (string.IsNullOrEmpty(_loginStatus))
+                    root.Remove("festical_status");
+                else
+                    root["festical_status"] = _loginStatus;
+            });
         }
         catch
         {
@@ -683,12 +677,10 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["account_group"] = AccountGroup;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["account_group"] = AccountGroup;
+            });
         }
         catch
         {
@@ -702,14 +694,12 @@ public sealed class AccountSession : INotifyPropertyChanged
     {
         try
         {
-            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(CapturePath))
-                       as System.Text.Json.Nodes.JsonObject
-                       ?? throw new InvalidDataException("Account JSON root must be an object.");
-            root["guild_known"] = GuildKnown;
-            root["in_guild"] = InGuild;
-            root["guild_name"] = GuildName;
-            File.WriteAllText(CapturePath, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
-                new System.Text.UTF8Encoding(false));
+            AccountStore.TryUpdateAccountJson(CapturePath, root =>
+            {
+                root["guild_known"] = GuildKnown;
+                root["in_guild"] = InGuild;
+                root["guild_name"] = GuildName;
+            });
         }
         catch
         {
