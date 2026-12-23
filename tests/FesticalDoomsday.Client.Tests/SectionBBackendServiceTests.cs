@@ -287,6 +287,9 @@ public class SectionBBackendServiceTests
         var account = NewAccount();
         try
         {
+            // The login restore already ran: a plan edit must not re-read the
+            // account file and reset the Bounty flag the user just turned on.
+            SetField(account, "_bountyRestorePending", false);
             SetField(account, "_bountyAuto", true);
             SetField(account, "_bountyArmy", new EatChickenArmy
             {
@@ -385,6 +388,8 @@ public class SectionBBackendServiceTests
                 new() { Id = 7, Count = 20 },
                 new() { Id = 8, Count = 30 }
             });
+            // The login restore already ran: the plan edit must keep Bounty ON.
+            SetField(account, "_bountyRestorePending", false);
             Invoke(account, "SetBountyAuto", true);
 
             Invoke(account, "SetAutoFarmPlan", PlanElement("""
@@ -669,7 +674,7 @@ public class SectionBBackendServiceTests
     }
 
     [Fact]
-    public void Reconcile_AdoptsMarchForOutcomeUnknownSlotAndClearsQuarantine()
+    public void Reconcile_AdoptsMapDataMarchForOutcomeUnknownSlotAndClearsQuarantine()
     {
         var account = NewAccount();
         try
@@ -688,12 +693,30 @@ public class SectionBBackendServiceTests
                 ResourceConfigId = definition!.ConfigId
             }, DateTime.UtcNow);
 
-            var slot = new AutoFarmSlotPayload { Index = 0, Enabled = true, Resource = FarmCatalog.FoodType };
+            // The server MapData snapshot is the authority for a live march:
+            // an occupied node seen only through 0x298D is no longer adopted.
+            SetField(account, "_farmActiveMarches", new[]
+            {
+                new FesticalDoomsday.Client.Backend.Protocol.MapMarchData
+                {
+                    MarchIndex = 4,
+                    MarchEntityId = 77,
+                    TargetId = 42,
+                    X = 100,
+                    Y = 100,
+                    Hero1 = 42
+                }
+            });
+
+            var slot = new AutoFarmSlotPayload
+            {
+                Index = 0, Enabled = true, Resource = FarmCatalog.FoodType,
+                Hero1 = 42, TroopId = 7
+            };
             var handled = (bool)Invoke(account, "ReconcileFarmSlot", slot)!;
 
-            // The slot's own occupied node is conclusive evidence: adopt the
-            // march, clear the unknown-outcome quarantine, and resume the
-            // slot's farm cycle — no reconnect required.
+            // The MapData march matched this slot: adopt it, clear the
+            // unknown-outcome quarantine, and resume the farm cycle.
             Assert.True(handled);
             var ledger = (FarmTargetLedger)GetField(account, "_farmTargets")!;
             Assert.True(ledger.Contains(0));

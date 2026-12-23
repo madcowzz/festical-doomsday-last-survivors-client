@@ -278,7 +278,8 @@ public class ConnectionStabilityTests
                     lock (held)
                         held.Add(accepted);
                 }
-                catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+                catch (Exception exception) when (exception is SocketException or ObjectDisposedException
+                                                   or InvalidOperationException)
                 {
                     break;
                 }
