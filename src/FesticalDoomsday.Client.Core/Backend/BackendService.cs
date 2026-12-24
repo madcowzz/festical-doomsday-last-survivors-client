@@ -2997,6 +2997,46 @@ public sealed class BackendService : IDisposable
             EmitTransportInfo();
         }
 
+        /// <summary>
+        /// Credit the basic resources a server payout granted (Alliance Fort
+        /// claim, gathering report mail) into the city bag at once and publish
+        /// the new numbers. The server pushes no base notice for these payouts,
+        /// so without this the account card, the Trading Post form and the
+        /// session statistics keep the old four numbers. Returns true when the
+        /// payout carried at least one basic resource.
+        /// </summary>
+        private bool CreditCityResources(IReadOnlyList<ResourceGrant> rewards)
+        {
+            var basic = rewards
+                .Where(reward => reward.ResType == Protocol.BasicResourceType && reward.Value > 0)
+                .ToList();
+            if (basic.Count == 0)
+                return false;
+
+            PlayerBaseInfo? updated = null;
+            lock (_playerLock)
+            {
+                if (_playerBase is { } info)
+                {
+                    var before = info;
+                    foreach (var reward in basic)
+                    {
+                        info = ShiftResource(info, reward.SubType,
+                            reward.Value > (ulong)long.MaxValue ? long.MaxValue : (long)reward.Value);
+                    }
+
+                    if (!ReferenceEquals(info, before))
+                    {
+                        updated = info;
+                        _playerBase = updated;
+                    }
+                }
+            }
+
+            PublishCityResources(updated);
+            return true;
+        }
+
         /// <summary>Move one resource of the city and publish the new numbers.</summary>
         private void ChangeCityResources(uint subType, long delta)
         {
@@ -3044,27 +3084,7 @@ public sealed class BackendService : IDisposable
             if (basic.Count == 0)
                 return;
 
-            PlayerBaseInfo? updated = null;
-            lock (_playerLock)
-            {
-                if (_playerBase is { } info)
-                {
-                    var before = info;
-                    foreach (var reward in basic)
-                    {
-                        info = ShiftResource(info, reward.SubType,
-                            reward.Value > (ulong)long.MaxValue ? long.MaxValue : (long)reward.Value);
-                    }
-
-                    if (!ReferenceEquals(info, before))
-                    {
-                        updated = info;
-                        _playerBase = updated;
-                    }
-                }
-            }
-
-            PublishCityResources(updated);
+            CreditCityResources(basic);
 
             var slotIndex = -1;
             var completedEntityId = 0UL;
@@ -8526,9 +8546,17 @@ public sealed class BackendService : IDisposable
             pending?.TrySetResult(reply);
         }
 
-        private void CollectAllianceFortRewards(GameClient game, GiftCollectOutcome outcome)
+        private void CollectAllianceFortRewards(GameClient game, GiftCollectOutcome outcome) =>
+            ApplyAllianceFortClaim(AwaitAllianceFortClaim(game), outcome);
+
+        /// <summary>
+        /// Apply one Alliance Fort claim reply: credit the exact payout into
+        /// the city bag (the server pushes no base notice for it, so the
+        /// account card would otherwise stay stale), book it into the session
+        /// statistics and report it to the fleet scheduler.
+        /// </summary>
+        private void ApplyAllianceFortClaim(AllianceFortClaimResult? reply, GiftCollectOutcome outcome)
         {
-            var reply = AwaitAllianceFortClaim(game);
             if (reply is null || reply.ErrorCode != 0)
             {
                 outcome.Errors++;
@@ -8541,6 +8569,9 @@ public sealed class BackendService : IDisposable
             if (rewards.Length == 0)
                 return;
 
+            // The server pushes no base notice for this payout: credit the city
+            // bag at once so the account card and the statistics show it.
+            CreditCityResources(rewards);
             _stats.NoteAllianceFortClaim(rewards, DateTime.UtcNow);
             outcome.AllianceFortClaims++;
             outcome.AllianceFortResources.AddRange(rewards);

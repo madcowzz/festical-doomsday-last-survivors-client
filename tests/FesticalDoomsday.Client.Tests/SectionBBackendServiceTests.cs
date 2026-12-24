@@ -868,6 +868,90 @@ public class SectionBBackendServiceTests
         }
     }
 
+    [Fact]
+    public void AutoRewardCollect_FortClaimPublishesUpdatedAccountCardResources()
+    {
+        var events = new List<(string Type, string? Account, JsonObject? Payload)>();
+        var account = NewAccount((type, id, payload) =>
+        {
+            lock (events)
+                events.Add((type, id, payload));
+        });
+        try
+        {
+            SetField(account, "_playerBase", new PlayerBaseInfo
+            {
+                PlayerId = 1,
+                Name = "TestACC",
+                Level = 25,
+                Might = 1_000_000,
+                Food = 100,
+                Wood = 200,
+                Steel = 300,
+                Oil = 400
+            });
+
+            var outcomeType = AccountType.GetNestedType("GiftCollectOutcome", BindingFlags.NonPublic)!;
+            var outcome = Activator.CreateInstance(outcomeType, nonPublic: true)!;
+            var claim = new AllianceFortClaimResult(
+            [
+                new ResourceGrant
+                {
+                    ResType = Protocol.BasicResourceType,
+                    SubType = Protocol.FoodSubType,
+                    Value = 1_500
+                },
+                new ResourceGrant
+                {
+                    ResType = Protocol.BasicResourceType,
+                    SubType = Protocol.OilSubType,
+                    Value = 2_500
+                },
+                // Non-basic payout: never touches the four bag numbers.
+                new ResourceGrant
+                {
+                    ResType = 9,
+                    SubType = Protocol.FoodSubType,
+                    Value = 999
+                }
+            ], 0);
+
+            Invoke(account, "ApplyAllianceFortClaim", claim, outcome);
+
+            // The auto reward collect credits the city bag on the spot: the
+            // server pushes no base notice for an Alliance Fort payout.
+            var updated = (PlayerBaseInfo)GetField(account, "_playerBase")!;
+            Assert.Equal(1_600UL, updated.Food);
+            Assert.Equal(200UL, updated.Wood);
+            Assert.Equal(300UL, updated.Steel);
+            Assert.Equal(2_900UL, updated.Oil);
+
+            // The account card reads player_base, so the payout has to reach it.
+            var publishedBase = events.Where(e => e.Type == "player_base").ToList();
+            Assert.NotEmpty(publishedBase);
+            var latestBase = publishedBase[^1].Payload!;
+            Assert.True(latestBase["known"]!.GetValue<bool>());
+            Assert.Equal(1_600UL, latestBase["food"]!.GetValue<ulong>());
+            Assert.Equal(2_900UL, latestBase["oil"]!.GetValue<ulong>());
+
+            // The Trading Post form shows the same four numbers.
+            var transport = events.Last(e => e.Type == "transport_info").Payload!;
+            Assert.Equal(1_600UL, transport["food"]!.GetValue<ulong>());
+            Assert.Equal(2_900UL, transport["oil"]!.GetValue<ulong>());
+
+            // The 📊 statistics report the new current numbers and the claim.
+            var stats = events.Last(e => e.Type == "account_stats").Payload!;
+            Assert.Equal(1_600UL, stats["current_food"]!.GetValue<ulong>());
+            Assert.Equal(2_900UL, stats["current_oil"]!.GetValue<ulong>());
+            Assert.Equal(1, stats["alliance_fort_claim_count"]!.GetValue<int>());
+            Assert.Equal(1, (int)outcomeType.GetProperty("AllianceFortClaims")!.GetValue(outcome)!);
+        }
+        finally
+        {
+            Shutdown(account);
+        }
+    }
+
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
