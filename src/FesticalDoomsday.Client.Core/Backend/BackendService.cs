@@ -57,6 +57,9 @@ internal sealed class BackendCommand
     /// <summary>Generation token of an internal fleet alliance-technology donation command (0 = not a donation command).</summary>
     public int AllianceTechGeneration { get; init; }
 
+    /// <summary>Generation token of an internal fleet auto survivor-hire command (0 = not a hire command).</summary>
+    public int SurvivorHireGeneration { get; init; }
+
     public static BackendCommand? Parse(string line)
     {
         JsonDocument document;
@@ -265,6 +268,22 @@ public sealed class BackendService : IDisposable
     private Thread? _allianceTechThread;
     private readonly ManualResetEventSlim _allianceTechWake = new(false);
 
+    // ---- fleet free survivor hire (Auto Survivor Hire) -----------------------
+    // One scheduler thread for the whole fleet: every SurvivorHireAutoInterval
+    // it walks the connected accounts one by one and runs the daily free hire
+    // for each banner type the server's survivor-hire notices report as
+    // available. A half-hourly pass picks the free hire up shortly after the
+    // daily reset, and an account whose notices say "not yet" is skipped
+    // without sending a request.
+    private const double SurvivorHireAutoIntervalSeconds = 1800;
+    private readonly object _survivorHireAutoLock = new();
+    private volatile bool _survivorHireAutoEnabled;
+    private volatile bool _survivorHireAutoStop = true;
+    private int _survivorHireAutoGeneration;
+    private double _survivorHireAutoNextRunAt;
+    private Thread? _survivorHireAutoThread;
+    private readonly ManualResetEventSlim _survivorHireAutoWake = new(false);
+
     // ---- fleet Auto Connect ------------------------------------------------
     // ---- fleet connect queue ----------------------------------------------
     // Every login of the whole client - Connect All, Auto Connect, a card
@@ -328,6 +347,14 @@ public sealed class BackendService : IDisposable
         }
         EnsureAllianceTechWorker();
 
+        lock (_survivorHireAutoLock)
+        {
+            _survivorHireAutoEnabled = AppLog.SurvivorHireAutoEnabled;
+            _survivorHireAutoNextRunAt = Monotonic.Now +
+                (AppLog.SurvivorHireAutoEnabled ? 30 : SurvivorHireAutoIntervalSeconds);
+        }
+        EnsureSurvivorHireAutoWorker();
+
         Emit("ready", null);
     }
 
@@ -357,6 +384,8 @@ public sealed class BackendService : IDisposable
         _giftCollectWake.Set();
         _allianceTechStop = true;
         _allianceTechWake.Set();
+        _survivorHireAutoStop = true;
+        _survivorHireAutoWake.Set();
         try
         {
             _commands.CompleteAdding();
@@ -458,6 +487,21 @@ public sealed class BackendService : IDisposable
                     continue;
                 }
 
+                if (command.Action == "survivor_free_hire_set")
+                {
+                    if (command.Enabled is null)
+                    {
+                        Emit("error", null, new JsonObject
+                        {
+                            ["message"] = "survivor_free_hire_set needs an enabled flag."
+                        });
+                        continue;
+                    }
+
+                    SetSurvivorHireAutoEnabled(command.Enabled.Value);
+                    continue;
+                }
+
                 if (command.Action == "alliance_tech_set")
                 {
                     if (command.Enabled is null)
@@ -540,6 +584,8 @@ public sealed class BackendService : IDisposable
             _giftCollectWake.Set();
             _allianceTechStop = true;
             _allianceTechWake.Set();
+            _survivorHireAutoStop = true;
+            _survivorHireAutoWake.Set();
             ShutdownAll();
         }
     }
@@ -554,6 +600,7 @@ public sealed class BackendService : IDisposable
             {
                 GiftCollectNoteAccountConnected();
                 AllianceTechNoteAccountConnected();
+                SurvivorHireAutoNoteAccountConnected();
             }, _connectGate);
             // An account that first shows up while Auto Connect is on must
             // follow the switch like the accounts that were already known.
@@ -590,6 +637,15 @@ public sealed class BackendService : IDisposable
             accounts = _accounts.Values.ToList();
         foreach (var account in accounts)
             account.CancelAllianceTechPass();
+    }
+
+    private void CancelSurvivorHireAutoPasses()
+    {
+        List<Account> accounts;
+        lock (_accountsLock)
+            accounts = _accounts.Values.ToList();
+        foreach (var account in accounts)
+            account.CancelSurvivorHireAutoPass();
     }
 
     private bool RemoveAccount(string accountId)
@@ -807,6 +863,216 @@ public sealed class BackendService : IDisposable
             ["enabled"] = _giftCollectEnabled,
             ["state"] = "completed",
             ["collected_accounts"] = collectedAccounts,
+            ["skipped_accounts"] = skipped,
+            ["failed_accounts"] = failed
+        });
+    }
+
+    // ---- fleet free survivor hire (Auto Survivor Hire) -----------------------
+
+    private void SetSurvivorHireAutoEnabled(bool enabled)
+    {
+        lock (_survivorHireAutoLock)
+        {
+            _survivorHireAutoEnabled = enabled;
+            _survivorHireAutoGeneration++;
+            if (enabled)
+                _survivorHireAutoNextRunAt = Monotonic.Now + 10;
+        }
+
+        if (!enabled)
+            CancelSurvivorHireAutoPasses();
+
+        AppLog.SaveSurvivorHireAuto(enabled);
+        EnsureSurvivorHireAutoWorker();
+        _survivorHireAutoWake.Set();
+        Emit("survivor_hire_state", null, new JsonObject
+        {
+            ["enabled"] = enabled,
+            ["state"] = enabled ? "waiting" : "off"
+        });
+        Emit("log", null, new JsonObject
+        {
+            ["level"] = "info",
+            ["message"] = enabled
+                ? "Auto Survivor Hire enabled: the daily free survivor hire will run on every connected account every 30 minutes."
+                : "Auto Survivor Hire disabled."
+        });
+    }
+
+    private void SurvivorHireAutoNoteAccountConnected()
+    {
+        if (!_survivorHireAutoEnabled)
+            return;
+        lock (_survivorHireAutoLock)
+        {
+            var due = Monotonic.Now + 10;
+            if (due < _survivorHireAutoNextRunAt)
+                _survivorHireAutoNextRunAt = due;
+        }
+
+        _survivorHireAutoWake.Set();
+    }
+
+    private void EnsureSurvivorHireAutoWorker()
+    {
+        _survivorHireAutoStop = false;
+        if (_survivorHireAutoThread is { IsAlive: true })
+            return;
+        _survivorHireAutoThread = new Thread(SurvivorHireAutoLoop) { IsBackground = true, Name = "survivor-hire" };
+        _survivorHireAutoThread.Start();
+    }
+
+    private void SurvivorHireAutoLoop()
+    {
+        while (!_survivorHireAutoStop)
+        {
+            try
+            {
+                double waitSeconds;
+                bool enabled;
+                lock (_survivorHireAutoLock)
+                {
+                    enabled = _survivorHireAutoEnabled;
+                    if (!enabled)
+                    {
+                        // Park until toggled. Resetting under the same lock the
+                        // toggle takes for its state change (it Sets the event
+                        // right after) means no wake-up can be lost — and the
+                        // manual-reset event does not stay perpetually set,
+                        // which would make Wait() return instantly and spin
+                        // this thread while the feature is off.
+                        _survivorHireAutoWake.Reset();
+                        waitSeconds = -1;
+                    }
+                    else
+                    {
+                        waitSeconds = _survivorHireAutoNextRunAt - Monotonic.Now;
+                        if (waitSeconds > 0)
+                            _survivorHireAutoWake.Reset();
+                    }
+                }
+
+                if (!enabled)
+                {
+                    _survivorHireAutoWake.Wait();
+                    continue;
+                }
+
+                if (waitSeconds > 0)
+                {
+                    _survivorHireAutoWake.Wait(TimeSpan.FromSeconds(waitSeconds));
+                    continue;
+                }
+
+                RunSurvivorHireAutoPass();
+                lock (_survivorHireAutoLock)
+                    _survivorHireAutoNextRunAt = Monotonic.Now + SurvivorHireAutoIntervalSeconds;
+            }
+            catch (Exception exception)
+            {
+                // A bad pass must never kill the scheduler thread. Push the
+                // next attempt out instead of retrying in a hot loop.
+                try
+                {
+                    Emit("log", null, new JsonObject
+                    {
+                        ["level"] = "warn",
+                        ["message"] = $"Survivor hire pass failed: {exception.Message}"
+                    });
+                }
+                catch (Exception)
+                {
+                }
+
+                lock (_survivorHireAutoLock)
+                {
+                    var retryAt = Monotonic.Now + 60;
+                    if (_survivorHireAutoNextRunAt < retryAt)
+                        _survivorHireAutoNextRunAt = retryAt;
+                }
+
+                Thread.Sleep(5000);
+            }
+        }
+    }
+
+    private void RunSurvivorHireAutoPass()
+    {
+        int generation;
+        lock (_survivorHireAutoLock)
+            generation = _survivorHireAutoGeneration;
+
+        Emit("survivor_hire_state", null, new JsonObject
+        {
+            ["enabled"] = true,
+            ["state"] = "running"
+        });
+
+        List<Account> accounts;
+        lock (_accountsLock)
+            accounts = _accounts.Values.ToList();
+        accounts.Sort((left, right) => string.Compare(left.Id, right.Id, StringComparison.Ordinal));
+
+        var hiredAccounts = 0;
+        var skipped = 0;
+        var failed = 0;
+        foreach (var account in accounts)
+        {
+            if (_survivorHireAutoStop || !_survivorHireAutoEnabled)
+                break;
+            lock (_survivorHireAutoLock)
+            {
+                if (generation != _survivorHireAutoGeneration)
+                    break;
+            }
+
+            // The snapshot may hold an account that was removed meanwhile;
+            // never queue work onto a profile that is gone.
+            if (!ReferenceEquals(FindAccount(account.Id), account) || !account.IsConnected)
+            {
+                skipped++;
+                continue;
+            }
+
+            Account.SurvivorHireAutoOutcome? outcome;
+            try
+            {
+                outcome = account.EnqueueSurvivorHireAuto(generation);
+            }
+            catch (Exception exception)
+            {
+                failed++;
+                Emit("log", null, new JsonObject
+                {
+                    ["level"] = "warn",
+                    ["message"] = $"Survivor hire failed for {account.Id}: {exception.Message}"
+                });
+                continue;
+            }
+
+            if (outcome is null || outcome.Error is not null || outcome.FailedTypes > 0)
+            {
+                failed++;
+            }
+            else if (outcome.HiredTypes > 0)
+            {
+                hiredAccounts++;
+                // Human-like pacing between accounts: never burst every
+                // account in the same second.
+                _survivorHireAutoWake.Wait(TimeSpan.FromSeconds(1 + Random.Shared.NextDouble() * 4));
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        Emit("survivor_hire_state", null, new JsonObject
+        {
+            ["enabled"] = _survivorHireAutoEnabled,
+            ["state"] = "completed",
+            ["hired_accounts"] = hiredAccounts,
             ["skipped_accounts"] = skipped,
             ["failed_accounts"] = failed
         });
@@ -1856,6 +2122,16 @@ public sealed class BackendService : IDisposable
             public int Errors { get; set; }
             public string? Error { get; set; }
         }
+
+        internal sealed class SurvivorHireAutoOutcome
+        {
+            public int HiredTypes { get; set; }
+            public int SkippedTypes { get; set; }
+            public int FailedTypes { get; set; }
+            public List<ResourceGrant> Rewards { get; } = [];
+            public string? Error { get; set; }
+        }
+
         private DateTime _farmLastMapRequestUtc = DateTime.MinValue;
         private DateTime _farmLastMapDataRequestUtc = DateTime.MinValue;
         private DateTime _farmLastMapDataReceivedUtc = DateTime.MinValue;
@@ -1927,6 +2203,13 @@ public sealed class BackendService : IDisposable
         private uint _survivorHireAdvancedUsedCount;
         private long _survivorHireBannerNextTime;
         private uint _survivorHireBannerDailyFree;
+        // Auto Survivor Hire (fleet scheduler entry point).
+        private TaskCompletionSource<SurvivorHireAutoOutcome>? _survivorHireAutoTcs;
+        private volatile bool _survivorHireAutoCancelRequested;
+
+        /// <summary>Outcome of one free survivor-hire attempt for a single banner type.</summary>
+        private readonly record struct FreeSurvivorHireAttempt(
+            bool Skipped, bool Success, string? Error, IReadOnlyList<ResourceGrant> Rewards);
 
         // ---- Bounty turntable (the wheel) -----------------------------------
         private readonly object _spinLock = new();
@@ -2090,6 +2373,9 @@ public sealed class BackendService : IDisposable
                     break;
                 case "gift_collect":
                     HandleGiftCollect(command.GiftCollectGeneration);
+                    break;
+                case "survivor_hire_auto":
+                    HandleSurvivorHireAuto(command.SurvivorHireGeneration);
                     break;
                 case "survivor_free_hire":
                     RunFreeSurvivorHire(command.SurvivorHireType);
@@ -8593,10 +8879,10 @@ public sealed class BackendService : IDisposable
                 ? new[] { only }
                 : new[] { Protocol.SurvivorHireTypeNormal, Protocol.SurvivorHireTypeAdvanced };
             foreach (var hireType in hireTypes)
-                RunFreeSurvivorHireForType(game, hireType);
+                _ = RunFreeSurvivorHireForType(game, hireType);
         }
 
-        private void RunFreeSurvivorHireForType(GameClient game, uint hireType)
+        private FreeSurvivorHireAttempt RunFreeSurvivorHireForType(GameClient game, uint hireType)
         {
             var hireTypeName = hireType == Protocol.SurvivorHireTypeAdvanced ? "advanced" : "normal";
             if (!IsFreeSurvivorHireAvailable(hireType))
@@ -8609,7 +8895,8 @@ public sealed class BackendService : IDisposable
                     ["error"] = "no free survivor hire available"
                 });
                 Log($"Free survivor hire ({hireTypeName}): skipped, no free hire available until the next reset.");
-                return;
+                return new FreeSurvivorHireAttempt(true, false, "no free survivor hire available",
+                    Array.Empty<ResourceGrant>());
             }
 
             var reply = SendSurvivorHireAndAwait(game, hireType);
@@ -8652,13 +8939,15 @@ public sealed class BackendService : IDisposable
             if (!success)
             {
                 Log($"Free survivor hire ({hireTypeName}) failed: {error}.", "warn");
-                return;
+                return new FreeSurvivorHireAttempt(false, false, error,
+                    reply?.Rewards ?? Array.Empty<ResourceGrant>());
             }
 
             var summary = reply!.Rewards.Count > 0
                 ? string.Join(", ", reply.Rewards.Select(reward => $"{reward.Value}x{reward.SubType}"))
                 : "no rewards";
             Log($"Free survivor hire ({hireTypeName}) succeeded; rewards {summary}.");
+            return new FreeSurvivorHireAttempt(false, true, null, reply.Rewards);
         }
 
         /// <summary>
@@ -8765,6 +9054,152 @@ public sealed class BackendService : IDisposable
                 _survivorHirePending = null;
             }
             pending?.TrySetCanceled();
+        }
+
+        // ---- Auto Survivor Hire (fleet scheduler entry point) ------------------
+
+        /// <summary>Ask an in-flight auto-hire pass to stop between banner types.</summary>
+        internal void CancelSurvivorHireAutoPass() => _survivorHireAutoCancelRequested = true;
+
+        /// <summary>
+        /// Queue one auto free-hire cycle on this account's command thread and
+        /// wait for it to finish. Called by the fleet scheduler, which walks the
+        /// accounts one by one — never in a burst.
+        /// </summary>
+        internal SurvivorHireAutoOutcome? EnqueueSurvivorHireAuto(int generation)
+        {
+            var completion = new TaskCompletionSource<SurvivorHireAutoOutcome>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            _survivorHireAutoCancelRequested = false;
+            lock (_survivorHireLock)
+            {
+                if (_survivorHireAutoTcs is not null)
+                {
+                    // A previous pass is still running on the command thread
+                    // (its fleet wait already timed out). Overwriting its TCS
+                    // would orphan it and hand its result to this pass, so
+                    // report failure instead of queueing a duplicate pass.
+                    return null;
+                }
+
+                _survivorHireAutoTcs = completion;
+                if (_shutdown)
+                {
+                    // The command thread is gone and will never complete this
+                    // hire; fail fast instead of parking the fleet thread in
+                    // the wait below. (A shutdown racing in after this check
+                    // still completes the pending TCS via Disconnect's lock
+                    // block.)
+                    _survivorHireAutoTcs = null;
+                    return null;
+                }
+            }
+
+            Enqueue(new BackendCommand
+            {
+                Action = "survivor_hire_auto",
+                Account = Id,
+                SurvivorHireGeneration = generation
+            });
+            // Up to two banner types, 15 s each, plus the send overhead.
+            if (!completion.Task.Wait(TimeSpan.FromSeconds(90)))
+            {
+                lock (_survivorHireLock)
+                {
+                    if (ReferenceEquals(_survivorHireAutoTcs, completion))
+                        _survivorHireAutoTcs = null;
+                }
+
+                return null;
+            }
+
+            return completion.Task.Result;
+        }
+
+        private void HandleSurvivorHireAuto(int generation)
+        {
+            var outcome = new SurvivorHireAutoOutcome();
+            var game = _game;
+            if (game is null)
+            {
+                outcome.Error = "not connected";
+                CompleteSurvivorHireAuto(outcome);
+                return;
+            }
+
+            try
+            {
+                foreach (var hireType in new[]
+                         {
+                             Protocol.SurvivorHireTypeNormal, Protocol.SurvivorHireTypeAdvanced
+                         })
+                {
+                    if (_shutdown || _game is null || _survivorHireAutoCancelRequested)
+                        break;
+                    // A banner the server's notice says is not free yet is
+                    // skipped silently: an unattended pass must not log the
+                    // daily "no free hire" noise for every account.
+                    if (!IsFreeSurvivorHireAvailable(hireType))
+                    {
+                        outcome.SkippedTypes++;
+                        continue;
+                    }
+
+                    var attempt = RunFreeSurvivorHireForType(game, hireType);
+                    if (attempt.Skipped)
+                    {
+                        outcome.SkippedTypes++;
+                    }
+                    else if (attempt.Success)
+                    {
+                        outcome.HiredTypes++;
+                        outcome.Rewards.AddRange(attempt.Rewards);
+                    }
+                    else
+                    {
+                        outcome.FailedTypes++;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or SocketException
+                                              or ObjectDisposedException or InvalidOperationException)
+            {
+                outcome.Error = exception.Message;
+            }
+
+            CompleteSurvivorHireAuto(outcome);
+        }
+
+        private void CompleteSurvivorHireAuto(SurvivorHireAutoOutcome outcome)
+        {
+            TaskCompletionSource<SurvivorHireAutoOutcome>? pending;
+            lock (_survivorHireLock)
+            {
+                pending = _survivorHireAutoTcs;
+                _survivorHireAutoTcs = null;
+            }
+            pending?.TrySetResult(outcome);
+
+            var rewards = new JsonArray();
+            foreach (var reward in outcome.Rewards)
+            {
+                rewards.Add(new JsonObject
+                {
+                    ["res_type"] = reward.ResType,
+                    ["sub_type"] = reward.SubType,
+                    ["value"] = reward.Value
+                });
+            }
+
+            _emit("survivor_hire_result", Id, new JsonObject
+            {
+                ["success"] = outcome.Error is null && outcome.FailedTypes == 0,
+                ["error"] = outcome.Error,
+                ["hired_types"] = outcome.HiredTypes,
+                ["skipped_types"] = outcome.SkippedTypes,
+                ["failed_types"] = outcome.FailedTypes,
+                ["rewards"] = rewards
+            });
         }
 
         private void HandleNormalSurvivorHireNotice(byte[] body)
@@ -16328,6 +16763,11 @@ public sealed class BackendService : IDisposable
             CompleteGiftStep(new GiftStepReply(-1, 0, 0, 0, 0), force: true);
             CompleteAllianceFortClaim(new AllianceFortClaimResult(Array.Empty<ResourceGrant>(), -1));
             CancelSurvivorHirePending();
+            lock (_survivorHireLock)
+            {
+                _survivorHireAutoTcs?.TrySetResult(new SurvivorHireAutoOutcome { Error = "disconnected" });
+                _survivorHireAutoTcs = null;
+            }
             lock (_giftStateLock)
             {
                 _giftCollectTcs?.TrySetResult(new GiftCollectOutcome { Error = "disconnected" });

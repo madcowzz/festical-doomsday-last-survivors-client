@@ -89,6 +89,19 @@ public static class AppLog
         private set => Volatile.Write(ref _allianceTechEnabled, value ? 1 : 0);
     }
 
+    private static int _survivorHireAutoEnabled;
+
+    /// <summary>
+    /// The persisted Auto Survivor Hire switch (run the daily free survivor
+    /// hire on every connected account every 30 minutes). The backend seeds
+    /// its scheduler from this at startup.
+    /// </summary>
+    public static bool SurvivorHireAutoEnabled
+    {
+        get => Volatile.Read(ref _survivorHireAutoEnabled) != 0;
+        private set => Volatile.Write(ref _survivorHireAutoEnabled, value ? 1 : 0);
+    }
+
     /// <summary>Reads the remembered level next to the account list.</summary>
     public static void Load(string accountsRegistryPath)
     {
@@ -125,6 +138,12 @@ public static class AppLog
                     allianceTech.TryGetValue<bool>(out var allianceTechEnabled))
                 {
                     AllianceTechEnabled = allianceTechEnabled;
+                }
+
+                if (settings["survivor_hire_auto_enabled"] is JsonValue survivorHire &&
+                    survivorHire.TryGetValue<bool>(out var survivorHireAutoEnabled))
+                {
+                    SurvivorHireAutoEnabled = survivorHireAutoEnabled;
                 }
 
                 if (settings["ui_language"] is JsonValue language &&
@@ -223,6 +242,29 @@ public static class AppLog
                 if (settings is null)
                     return;
                 settings["alliance_tech_enabled"] = enabled;
+                WriteSettingsLocked(settings);
+            }
+            catch (Exception)
+            {
+                // A settings preference must never take the caller down.
+            }
+        }
+    }
+
+    /// <summary>Stores the Auto Survivor Hire switch so the next run starts with it.</summary>
+    public static void SaveSurvivorHireAuto(bool enabled)
+    {
+        SurvivorHireAutoEnabled = enabled;
+        lock (SettingsLock)
+        {
+            if (_settingsPath is null)
+                return;
+            try
+            {
+                var settings = ReadSettingsForWriteLocked();
+                if (settings is null)
+                    return;
+                settings["survivor_hire_auto_enabled"] = enabled;
                 WriteSettingsLocked(settings);
             }
             catch (Exception)

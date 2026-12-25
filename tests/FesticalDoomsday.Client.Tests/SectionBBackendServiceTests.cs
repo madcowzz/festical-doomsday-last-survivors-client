@@ -841,6 +841,95 @@ public class SectionBBackendServiceTests
     }
 
     [Fact]
+    public async Task EnqueueSurvivorHireAuto_AfterShutdownReturnsPromptlyInsteadOfHanging()
+    {
+        var account = NewAccount();
+        Shutdown(account);
+
+        // The fleet pass walks a snapshot of accounts; an account removed
+        // before its turn must fail fast, not leave the scheduler thread
+        // parked in the completion wait (its command thread is gone and will
+        // never complete the pending hire).
+        var task = Task.Run(() => Invoke(account, "EnqueueSurvivorHireAuto", 1));
+        var completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(task, completed);
+    }
+
+    [Fact]
+    public void SurvivorHireAutoWorker_ParksOnWakeEventWhileDisabled()
+    {
+        var service = new BackendService();
+        var wake = (ManualResetEventSlim)typeof(BackendService)
+            .GetField("_survivorHireAutoWake", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(service)!;
+        try
+        {
+            typeof(BackendService)
+                .GetMethod("EnsureSurvivorHireAutoWorker", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(service, null);
+            wake.Set();
+
+            // Same contract as the gift-collect worker: the loop must consume
+            // (reset) the manual-reset wake before parking, otherwise Wait()
+            // returns instantly forever and the scheduler thread spins a core
+            // while Auto Survivor Hire is off.
+            Assert.True(WaitUntil(() => !wake.IsSet, TimeSpan.FromSeconds(5)),
+                "survivor-hire wake stayed set; the worker would hot-spin while disabled");
+        }
+        finally
+        {
+            typeof(BackendService)
+                .GetField("_survivorHireAutoStop", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(service, true);
+            wake.Set();
+            var thread = (Thread?)typeof(BackendService)
+                .GetField("_survivorHireAutoThread", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .GetValue(service);
+            thread?.Join(2000);
+        }
+    }
+
+    [Fact]
+    public void SurvivorFreeHireSet_ReportsStateAndValidatesEnabledFlag()
+    {
+        var events = new List<JsonObject>();
+        AppLog.SaveSurvivorHireAuto(false);
+        using var service = new BackendService();
+        service.Output += line =>
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("type", out var type) ||
+                type.GetString() is not ("survivor_hire_state" or "error"))
+                return;
+            lock (events)
+                events.Add(JsonNode.Parse(line)!.AsObject());
+        };
+        service.Start();
+
+        service.Send("""{"action":"survivor_free_hire_set"}""");
+        service.Send("""{"action":"survivor_free_hire_set","enabled":false}""");
+
+        Assert.True(WaitUntil(() =>
+        {
+            lock (events)
+                return events.Any(item =>
+                    item["type"]!.GetValue<string>() == "survivor_hire_state" &&
+                    item["enabled"]!.GetValue<bool>() == false);
+        }, TimeSpan.FromSeconds(5)), "the toggle did not report its state");
+
+        lock (events)
+        {
+            Assert.Contains(events, item =>
+                item["type"]!.GetValue<string>() == "error" &&
+                (item["message"]?.GetValue<string>() ?? string.Empty).Contains("survivor_free_hire_set"));
+            Assert.Contains(events, item =>
+                item["type"]!.GetValue<string>() == "survivor_hire_state" &&
+                item["state"]!.GetValue<string>() == "off");
+        }
+    }
+
+    [Fact]
     public void FarmAutoCycleWorker_ResetsWakeBeforeWaiting()
     {
         var account = NewAccount();

@@ -162,6 +162,7 @@ static void PrintHelp()
           growup_start, growup_stop
           refinery_start, refinery_stop, refinery_query
           gift_collect_set (global, no account needed)
+          survivor_free_hire_set (global, no account needed)
           alliance_tech_set (global, no account needed), alliance_tech_donate
           auto_connect_set (global, no account needed)
           farm_plan, farm_state, farm_recall, farm_resume
@@ -181,6 +182,11 @@ static void PrintHelp()
         gift_collect_set takes "enabled" and toggles the fleet-wide reward
         collection (alliance gifts, activity rewards and shop rewards every
         30 minutes on every connected account, one at a time).
+        survivor_free_hire_set takes "enabled" and toggles the fleet-wide Auto
+        Survivor Hire (every 30 minutes, each connected account runs the daily
+        free survivor hire for the banner types its server notices report as
+        available, one account at a time; emits survivor_hire_state and
+        survivor_hire_result).
         auto_connect_set takes "enabled" and toggles the fleet-wide Auto
         Connect (off by default): while it is on, every account that goes
         offline, for any reason, is connected again right away; a failed

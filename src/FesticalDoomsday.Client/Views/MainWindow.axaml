@@ -121,6 +121,9 @@
                         <MenuItem Header="{loc:Loc Key=MenuEnableAutoCollectRewards}" Click="EnableAutoCollectMenu_Click" />
                         <MenuItem Header="{loc:Loc Key=MenuDisableAutoCollectRewards}" Click="DisableAutoCollectMenu_Click" />
                         <Separator />
+                        <MenuItem Header="{loc:Loc Key=MenuEnableAutoSurvivorHire}" Click="EnableAutoSurvivorHireMenu_Click" />
+                        <MenuItem Header="{loc:Loc Key=MenuDisableAutoSurvivorHire}" Click="DisableAutoSurvivorHireMenu_Click" />
+                        <Separator />
                         <MenuItem Header="{loc:Loc Key=MenuEnableAllianceTechnology}" Click="EnableAllianceTechMenu_Click" />
                         <MenuItem Header="{loc:Loc Key=MenuDisableAllianceTechnology}" Click="DisableAllianceTechMenu_Click" />
                     </MenuItem>

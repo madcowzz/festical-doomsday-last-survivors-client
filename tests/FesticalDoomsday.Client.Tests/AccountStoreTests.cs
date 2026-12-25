@@ -270,6 +270,33 @@ public class AccountStoreTests
     }
 
     [Fact]
+    public void AppLog_SaveSurvivorHireAuto_PersistsFlagAndPreservesOtherKeys()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var settingsPath = Path.Combine(directory, "settings.json");
+            File.WriteAllText(settingsPath,
+                """{"gift_collect_enabled":true,"opcode_game_path":"C:\\Games\\DLS"}""");
+            AppLog.Load(Path.Combine(directory, "accounts.json"));
+
+            AppLog.SaveSurvivorHireAuto(true);
+
+            Assert.True(AppLog.SurvivorHireAutoEnabled);
+            using var document = JsonDocument.Parse(File.ReadAllText(settingsPath));
+            Assert.True(document.RootElement.GetProperty("survivor_hire_auto_enabled").GetBoolean());
+            Assert.True(document.RootElement.GetProperty("gift_collect_enabled").GetBoolean());
+            Assert.Equal(@"C:\Games\DLS", document.RootElement.GetProperty("opcode_game_path").GetString());
+        }
+        finally
+        {
+            AppLog.SaveSurvivorHireAuto(false);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AppLog_SaveGiftCollect_WhenSettingsFileIsLocked_DoesNotThrow()
     {
         var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

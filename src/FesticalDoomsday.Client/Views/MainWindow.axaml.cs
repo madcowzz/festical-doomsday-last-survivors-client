@@ -74,6 +74,7 @@ public partial class MainWindow : Window
     private const string DefaultRefineryMode = "plant=1;harvest=1;levelup=1";
     private bool _giftCollectEnabled;
     private bool _allianceTechEnabled;
+    private bool _survivorHireAutoEnabled;
     /// <summary>Auto Connect is off by default and stays off until the user turns it on from the menu.</summary>
     private bool _consoleVisible = true;
     private DotState _dotState = (DotState)(-1);
@@ -122,6 +123,7 @@ public partial class MainWindow : Window
         AppLog.Load(registryPath);
         _giftCollectEnabled = AppLog.GiftCollectEnabled;
         _allianceTechEnabled = AppLog.AllianceTechEnabled;
+        _survivorHireAutoEnabled = AppLog.SurvivorHireAutoEnabled;
         // An explicit English/Persian choice (tests, snapshots) wins over the
         // remembered language.
         var language = persian is null ? AppLog.PersistedLanguage : persian.Value ? "fa" : "en";
@@ -2174,6 +2176,38 @@ public partial class MainWindow : Window
     private void EnableAutoCollectMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoCollect(true);
     private void DisableAutoCollectMenu_Click(object? sender, RoutedEventArgs e) => SetSelectedAutoCollect(false);
 
+    /// <summary>
+    /// Turns Auto Survivor Hire on or off: the global survivor_free_hire_set
+    /// command persists the switch in the backend and runs the daily free
+    /// survivor hire on every connected account every 30 minutes, one account
+    /// at a time.
+    /// </summary>
+    private void SetAutoSurvivorHire(bool enabled)
+    {
+        _survivorHireAutoEnabled = enabled;
+        try
+        {
+            EnsureBridge();
+        }
+        catch (Exception ex)
+        {
+            AddLog(Localizer.Instance.Format("TextStartSharedBackend", ex.Message), "error");
+            return;
+        }
+
+        TrySendToBackend(null, new
+        {
+            action = "survivor_free_hire_set",
+            enabled
+        });
+        SetStatus(Localizer.Instance.Format("TextAutoSurvivorHireSet",
+                Localizer.Instance[enabled ? "CommonEnabled" : "CommonDisabled"]),
+            enabled ? "success" : "info");
+    }
+
+    private void EnableAutoSurvivorHireMenu_Click(object? sender, RoutedEventArgs e) => SetAutoSurvivorHire(true);
+    private void DisableAutoSurvivorHireMenu_Click(object? sender, RoutedEventArgs e) => SetAutoSurvivorHire(false);
+
     private void SetSelectedAllianceTechnology(bool enabled)
     {
         OnAllianceTechnologyApply(enabled);
@@ -2684,6 +2718,25 @@ public partial class MainWindow : Window
                     {
                         AddLog(Localizer.Instance.Format("GiftCollectPassDone",
                             GetNumber(message, "collected_accounts"),
+                            GetNumber(message, "skipped_accounts"),
+                            GetNumber(message, "failed_accounts")));
+                    }
+                    return;
+                }
+                if (type == "survivor_hire_state")
+                {
+                    _survivorHireAutoEnabled =
+                        message.TryGetProperty("enabled", out var survivorHireEnabled) &&
+                        survivorHireEnabled.ValueKind == JsonValueKind.True;
+                    var survivorHireState = GetString(message, "state") ?? string.Empty;
+                    if (survivorHireState == "off")
+                        AddLog(Localizer.Instance["AutoSurvivorHireOff"]);
+                    else if (survivorHireState == "waiting")
+                        AddLog(Localizer.Instance["AutoSurvivorHireOn"], "success");
+                    else if (survivorHireState == "completed")
+                    {
+                        AddLog(Localizer.Instance.Format("SurvivorHirePassDone",
+                            GetNumber(message, "hired_accounts"),
                             GetNumber(message, "skipped_accounts"),
                             GetNumber(message, "failed_accounts")));
                     }
