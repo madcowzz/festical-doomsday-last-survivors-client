@@ -1,5 +1,7 @@
 using System.Text;
+using System.Globalization;
 using System.Text.Json;
+using FesticalDoomsday.Client.Backend;
 using FesticalDoomsday.Client.Services;
 using FesticalDoomsday.Client.Updates;
 
@@ -18,6 +20,12 @@ if (args.Length > 0
         || string.Equals(args[0], "opcodes-update", StringComparison.OrdinalIgnoreCase)))
 {
     return await RunUpdateClientAsync(args[1..]);
+}
+
+if (args.Length > 0
+    && string.Equals(args[0], "capture-dump", StringComparison.OrdinalIgnoreCase))
+{
+    return RunCaptureDump(args[1..]);
 }
 
 if (args.Length > 0)
@@ -394,3 +402,226 @@ static async Task<int> RunUpdateClientAsync(string[] arguments)
             return 2;
     }
 }
+
+static int RunCaptureDump(string[] arguments)
+{
+    if (arguments.Length == 0 || arguments[0] is "--help" or "-h")
+    {
+        Console.WriteLine(
+            "Usage: capture-dump <capture> [--only 2909,290A] [--stream <id>] " +
+            "[--direction C|S] [--compact] [--brief] [--summary]");
+        return arguments.Length == 0 ? 2 : 0;
+    }
+
+    var capturePath = arguments[0];
+    HashSet<ushort>? only = null;
+    int? streamFilter = null;
+    string? directionFilter = null;
+    var compact = false;
+    var brief = false;
+    var summary = false;
+    for (var index = 1; index < arguments.Length; index++)
+    {
+        var argument = arguments[index];
+        if (argument == "--summary")
+        {
+            summary = true;
+            continue;
+        }
+
+        if (argument == "--compact")
+        {
+            compact = true;
+            continue;
+        }
+
+        if (argument == "--brief")
+        {
+            brief = true;
+            continue;
+        }
+
+        if (TryReadOptionValue(arguments, ref index, "--stream", out var streamValue))
+        {
+            if (string.IsNullOrEmpty(streamValue) ||
+                !int.TryParse(streamValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var streamId))
+            {
+                Console.Error.WriteLine($"Missing or invalid --stream value: {streamValue}");
+                return 2;
+            }
+
+            streamFilter = streamId;
+            continue;
+        }
+
+        if (TryReadOptionValue(arguments, ref index, "--direction", out var directionValue))
+        {
+            if (string.IsNullOrEmpty(directionValue))
+            {
+                Console.Error.WriteLine("Missing value for --direction.");
+                return 2;
+            }
+
+            directionFilter = directionValue.Trim().ToUpperInvariant();
+            continue;
+        }
+
+        if (TryReadOptionValue(arguments, ref index, "--only", out var onlyValue))
+        {
+            if (string.IsNullOrEmpty(onlyValue))
+            {
+                Console.Error.WriteLine("Missing value for --only.");
+                return 2;
+            }
+
+            only = ParseOpcodeSet(onlyValue);
+            if (only is null)
+                return 2;
+            continue;
+        }
+
+        Console.Error.WriteLine($"Unknown capture-dump option: {argument}");
+        return 2;
+    }
+
+    List<CaptureDumpFrame> frames;
+    try
+    {
+        frames = CaptureDump.Decode(capturePath);
+    }
+    catch (Exception exception)
+    {
+        Console.Error.WriteLine(exception.Message);
+        return 2;
+    }
+
+    bool Matches(CaptureDumpFrame frame) =>
+        (streamFilter is null || frame.StreamId == streamFilter) &&
+        (only is null || only.Contains(frame.Opcode)) &&
+        (directionFilter is null ||
+         CaptureDump.Direction(frame).StartsWith(directionFilter, StringComparison.Ordinal));
+
+    if (summary)
+    {
+        foreach (var group in frames.Where(Matches).GroupBy(frame => frame.Opcode).OrderBy(group => group.Key))
+            Console.WriteLine($"0x{group.Key:X4} {group.Count(),5}  {group.First().Name}");
+        return 0;
+    }
+
+    var indexNumber = 0;
+    foreach (var frame in frames.Where(Matches))
+    {
+        indexNumber++;
+        PrintCaptureFrame(frame, indexNumber, compact, brief);
+    }
+
+    if (indexNumber == 0)
+        Console.Error.WriteLine("No frames matched.");
+    return 0;
+}
+
+static void PrintCaptureFrame(CaptureDumpFrame frame, int indexNumber, bool compact, bool brief)
+{
+    if (compact)
+    {
+        var hex = brief ? string.Empty : $" {Convert.ToHexString(frame.Body)}";
+        Console.WriteLine(
+            $"#{indexNumber} s{frame.StreamId} {CaptureDump.Direction(frame)} 0x{frame.Opcode:X4} " +
+            $"{frame.Name} {frame.Body.Length}B{hex}");
+        return;
+    }
+
+    Console.WriteLine(
+        $"#{indexNumber} stream={frame.StreamId} {CaptureDump.Direction(frame)} 0x{frame.Opcode:X4} " +
+        $"{frame.Name} ({frame.From} -> {frame.To}) body={frame.Body.Length}B");
+    Console.WriteLine($"    hex: {Convert.ToHexString(frame.Body)}");
+    DumpFields(frame.Body, "    ", 0);
+}
+
+static bool TryReadOptionValue(string[] arguments, ref int index, string name, out string value)
+{
+    var argument = arguments[index];
+    if (argument.StartsWith(name + "=", StringComparison.Ordinal))
+    {
+        value = argument[(name.Length + 1)..];
+        return true;
+    }
+
+    if (argument == name)
+    {
+        value = index + 1 < arguments.Length ? arguments[++index] : string.Empty;
+        return true;
+    }
+
+    value = string.Empty;
+    return false;
+}
+
+static HashSet<ushort>? ParseOpcodeSet(string value)
+{
+    var result = new HashSet<ushort>();
+    foreach (var part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        var hex = part.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? part[2..] : part;
+        if (!ushort.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var opcode))
+        {
+            Console.Error.WriteLine($"Invalid opcode: {part}");
+            return null;
+        }
+
+        result.Add(opcode);
+    }
+
+    return result;
+}
+
+static void DumpFields(byte[] data, string indent, int depth)
+{
+    if (data.Length == 0)
+    {
+        Console.WriteLine($"{indent}(empty)");
+        return;
+    }
+
+    List<PbField> fields;
+    try
+    {
+        fields = Protocol.Parse(data);
+    }
+    catch (ProtocolError)
+    {
+        Console.WriteLine($"{indent}(not protobuf)");
+        return;
+    }
+
+    foreach (var field in fields)
+        DumpField(field, indent, depth);
+}
+
+static void DumpField(PbField field, string indent, int depth)
+{
+    if (field.IsVarint)
+    {
+        Console.WriteLine($"{indent}f{field.Number}: varint={field.Varint}");
+        return;
+    }
+
+    if (field.IsBytes)
+    {
+        var text = CaptureDump.Printable(field.Data);
+        var suffix = text.Length > 0 ? $" text=\"{text}\"" : string.Empty;
+        Console.WriteLine(
+            $"{indent}f{field.Number}: bytes({field.Data.Length}) hex={Convert.ToHexString(field.Data)}{suffix}");
+        if (depth < 4 && CaptureDump.TryParseMessage(field.Data, out var nested))
+        {
+            Console.WriteLine($"{indent}  nest:");
+            foreach (var child in nested)
+                DumpField(child, indent + "    ", depth + 1);
+        }
+
+        return;
+    }
+
+    Console.WriteLine($"{indent}f{field.Number}: {field.Kind} hex={Convert.ToHexString(field.Data)}");
+}
+
