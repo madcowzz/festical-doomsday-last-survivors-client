@@ -71,6 +71,8 @@ public partial class MainWindow : Window
     private string? _customServerHost;
     private string _helpMode = "human";
     private bool _consoleVisible = true;
+    /// <summary>True while a background scroll-to-end request is queued.</summary>
+    private bool _consoleScrollPending;
     private LogVerbosity _verbosity;
     private readonly Queue<ConsoleEntry> _pendingLogs = new();
     private readonly DispatcherTimer _logFlushTimer = new();
@@ -78,7 +80,17 @@ public partial class MainWindow : Window
     private readonly object _logFileLock = new();
     private const int ConsoleLineLimit = 500;
     private const int DebugConsoleLineLimit = 2000;
-    private const int ConsoleLinesPerFlush = 120;
+    /// <summary>
+    /// Lines appended per flush tick. Kept small on purpose: a big batch means a
+    /// big layout pass right after a big trim, and the console panel only holds
+    /// a few hundred lines, so there is nothing to gain from draining faster.
+    /// </summary>
+    private const int ConsoleLinesPerFlush = 40;
+    /// <summary>
+    /// The collection is trimmed only after it grows past the limit by this
+    /// much, so a steady flood does not remove from the head on every tick.
+    /// </summary>
+    private const int ConsoleTrimSlack = 100;
     private const int MaxPendingLogs = 4000;
 
     public MainWindow()
@@ -1687,7 +1699,7 @@ public partial class MainWindow : Window
             try
             {
                 lock (_logFileLock)
-                    _logFile.WriteLine($"{DateTime.Now:HH:mm:ss.fff} [{level}] {trimmed}");
+                    _logFile.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {trimmed}");
             }
             catch (Exception)
             {
@@ -1717,16 +1729,51 @@ public partial class MainWindow : Window
             return;
         }
 
-        for (var added = 0; added < ConsoleLinesPerFlush && _pendingLogs.Count > 0; added++)
-            _console.Add(_pendingLogs.Dequeue());
+        var batch = new List<ConsoleEntry>(ConsoleLinesPerFlush);
+        while (batch.Count < ConsoleLinesPerFlush && _pendingLogs.Count > 0)
+            batch.Add(_pendingLogs.Dequeue());
+        foreach (var entry in batch)
+            _console.Add(entry);
 
         var limit = AppLog.IsDebug ? DebugConsoleLineLimit : ConsoleLineLimit;
-        while (_console.Count > limit)
-            _console.RemoveAt(0);
+        if (_console.Count > limit + ConsoleTrimSlack)
+        {
+            var excess = _console.Count - limit;
+            for (var removed = 0; removed < excess; removed++)
+                _console.RemoveAt(0);
+        }
 
         UpdateConsoleSummary();
-        if (_console.Count > 0)
-            ConsoleList.ScrollIntoView(_console[^1]);
+        RequestConsoleScrollToEnd();
+    }
+
+    /// <summary>
+    /// Asks the console to show its newest line. The request is posted at
+    /// background priority instead of running inside the flush tick: the tick
+    /// has just changed the item collection, and scrolling the list from the
+    /// middle of that layout pass is what makes the panel arrange against an
+    /// invalid rectangle during a log flood.
+    /// </summary>
+    private void RequestConsoleScrollToEnd()
+    {
+        if (_consoleScrollPending || _windowClosed)
+            return;
+
+        _consoleScrollPending = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _consoleScrollPending = false;
+            if (_windowClosed || !_consoleVisible || _console.Count == 0)
+                return;
+            try
+            {
+                ConsoleList.ScrollIntoView(_console[^1]);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or ArgumentOutOfRangeException)
+            {
+                // A scroll request racing a layout pass must never close the window.
+            }
+        }), DispatcherPriority.Background);
     }
 
     private void UpdateConsoleSummary()
@@ -2320,12 +2367,17 @@ public partial class MainWindow : Window
                         : 0;
                     var statusDetail = ReadString(message, "detail") ?? string.Empty;
                     var errorKind = ReadString(message, "error_kind");
+                    // The backend reports "stopped" on every connect for an
+                    // account whose farm was never running; only a real stop of
+                    // a running farm is worth a console line.
+                    var farmWasRunning = account.FarmRunning;
                     var farmMessage = farmStatus switch
                     {
                         "started" => Localizer.Instance["AutoFarmRunning"],
                         "waiting_map" when !string.IsNullOrEmpty(statusDetail) => statusDetail,
                         "waiting_map" => Localizer.Instance["AutoFarmWaitingMap"],
-                        "stopped" => Localizer.Instance["AutoFarmStopped"],
+                        "stopped" when farmWasRunning => Localizer.Instance["AutoFarmStopped"],
+                        "stopped" => string.Empty,
                         "active" => Localizer.Instance.Format("AutoFarmAlreadyActive", slotNumber),
                         "sent" when message.TryGetProperty("x", out var farmX) &&
                                     farmX.TryGetInt64(out var serverX) &&
@@ -2410,7 +2462,11 @@ public partial class MainWindow : Window
                     AddLog(prefix + (ReadString(message, "message") ?? string.Empty), ReadString(message, "level") ?? "info");
                     return; // a log line changes nothing on the cards
                 case "notice":
-                    AddLog(prefix + Localizer.Instance.Format("TextReceivedServerUpdate"));
+                    // The backend marks per-message notices as Debug; without
+                    // that the console repeated them as info lines during a
+                    // guild help storm.
+                    AddLog(prefix + Localizer.Instance.Format("TextReceivedServerUpdate"),
+                        ReadString(message, "level") ?? "info");
                     return;
             }
             RefreshUi();

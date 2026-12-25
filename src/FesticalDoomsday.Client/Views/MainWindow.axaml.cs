@@ -77,6 +77,14 @@ public partial class MainWindow : Window
     private bool _survivorHireAutoEnabled;
     /// <summary>Auto Connect is off by default and stays off until the user turns it on from the menu.</summary>
     private bool _consoleVisible = true;
+    /// <summary>
+    /// The visibility the console rows were last laid out for. Re-applying the
+    /// same row heights forces an extra layout pass for nothing, which is
+    /// exactly when the console list used to trip over itself.
+    /// </summary>
+    private bool? _consoleLayoutVisible;
+    /// <summary>True while a background scroll-to-end request is queued.</summary>
+    private bool _consoleScrollPending;
     private DotState _dotState = (DotState)(-1);
     private string _statusMessage = string.Empty;
     private string _statusLevel = "info";
@@ -2876,12 +2884,17 @@ public partial class MainWindow : Window
                         : 0;
                     var statusDetail = GetString(message, "detail") ?? string.Empty;
                     var errorKind = GetString(message, "error_kind");
+                    // The backend reports "stopped" on every connect for an
+                    // account whose farm was never running; only a real stop of
+                    // a running farm is worth a console line.
+                    var farmWasRunning = account.FarmRunning;
                     var farmMessage = farmStatus switch
                     {
                         "started" => Localizer.Instance["AutoFarmRunning"],
                         "waiting_map" when !string.IsNullOrEmpty(statusDetail) => statusDetail,
                         "waiting_map" => Localizer.Instance["AutoFarmWaitingMap"],
-                        "stopped" => Localizer.Instance["AutoFarmStopped"],
+                        "stopped" when farmWasRunning => Localizer.Instance["AutoFarmStopped"],
+                        "stopped" => string.Empty,
                         "active" => Localizer.Instance.Format("AutoFarmAlreadyActive", slotNumber),
                         "sent" when message.TryGetProperty("x", out var farmX) &&
                                     farmX.TryGetInt64(out var serverX) &&
@@ -3542,7 +3555,11 @@ public partial class MainWindow : Window
                     AddLog(prefix + (GetString(message, "message") ?? "Backend error"), "error");
                     break;
                 case "notice":
-                    AddLog(prefix + Localizer.Instance.Format("TextReceivedFromServer", GetString(message, "name")));
+                    // The backend marks per-message notices as Debug; without
+                    // that the console repeated them as info lines during a
+                    // guild help storm.
+                    AddLog(prefix + Localizer.Instance.Format("TextReceivedFromServer", GetString(message, "name")),
+                        GetString(message, "level") ?? "info");
                     return;
             }
 
@@ -3747,7 +3764,17 @@ public partial class MainWindow : Window
 
     private const int ConsoleLineLimit = 500;
     private const int DebugConsoleLineLimit = 2000;
-    private const int ConsoleLinesPerFlush = 120;
+    /// <summary>
+    /// Lines appended per flush tick. Kept small on purpose: a big batch means a
+    /// big layout pass right after a big trim, and the console panel only holds
+    /// a few hundred lines, so there is nothing to gain from draining faster.
+    /// </summary>
+    private const int ConsoleLinesPerFlush = 40;
+    /// <summary>
+    /// The collection is trimmed only after it grows past the limit by this
+    /// much, so a steady flood does not remove from the head on every tick.
+    /// </summary>
+    private const int ConsoleTrimSlack = 100;
     private const int MaxPendingLogs = 4000;
 
     private void ClearConsole_Click(object? sender, RoutedEventArgs e)
@@ -3796,7 +3823,7 @@ public partial class MainWindow : Window
             try
             {
                 lock (_logFileLock)
-                    _logFile.WriteLine($"{DateTime.Now:HH:mm:ss.fff} [{level}] {trimmed}");
+                    _logFile.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {trimmed}");
             }
             catch (Exception)
             {
@@ -3830,16 +3857,48 @@ public partial class MainWindow : Window
             return;
         }
 
-        for (var added = 0; added < ConsoleLinesPerFlush && _pendingLogs.Count > 0; added++)
-            _console.Add(_pendingLogs.Dequeue());
+        var batch = new List<ConsoleEntry>(ConsoleLinesPerFlush);
+        while (batch.Count < ConsoleLinesPerFlush && _pendingLogs.Count > 0)
+            batch.Add(_pendingLogs.Dequeue());
+        if (batch.Count > 0)
+            _console.AddRange(batch);
 
         var limit = AppLog.IsDebug ? DebugConsoleLineLimit : ConsoleLineLimit;
-        if (_console.Count > limit)
+        if (_console.Count > limit + ConsoleTrimSlack)
             _console.RemoveRange(0, _console.Count - limit);
 
         UpdateConsoleSummary();
-        if (ConsoleList.Items.Count > 0)
-            ConsoleList.ScrollIntoView(ConsoleList.Items[^1]!);
+        RequestConsoleScrollToEnd();
+    }
+
+    /// <summary>
+    /// Asks the console to show its newest line. The request is posted at
+    /// background priority instead of being executed inside the flush tick: the
+    /// tick has just changed the item collection, and scrolling the list from
+    /// the middle of that layout pass is what threw
+    /// "Invalid Arrange rectangle" out of the virtualizing panel and, on the
+    /// render path, closed the whole window.
+    /// </summary>
+    private void RequestConsoleScrollToEnd()
+    {
+        if (_consoleScrollPending || _windowClosed)
+            return;
+
+        _consoleScrollPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _consoleScrollPending = false;
+            if (_windowClosed || !_consoleVisible || _console.Count == 0)
+                return;
+            try
+            {
+                ConsoleList.ScrollIntoView(_console[^1]);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or ArgumentOutOfRangeException)
+            {
+                // A scroll request racing a layout pass must never close the window.
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void ConsoleToggle_Click(object? sender, RoutedEventArgs e)
@@ -3855,6 +3914,16 @@ public partial class MainWindow : Window
     private void ApplyConsoleVisibility()
     {
         var visible = _consoleVisible;
+        if (_consoleLayoutVisible == visible)
+        {
+            // The rows are already in this state; rewriting them would only
+            // schedule another layout pass.
+            ConsoleToggleButton.Content = Localizer.Instance[visible ? "ConsoleHide" : "ConsoleShow"];
+            ConsoleEmptyHint.IsVisible = _console.Count == 0;
+            return;
+        }
+
+        _consoleLayoutVisible = visible;
         RootGrid.RowDefinitions[2].Height = visible ? GridLength.Auto : new GridLength(0);
         RootGrid.RowDefinitions[3].Height = visible ? new GridLength(190) : new GridLength(0);
         RootGrid.RowDefinitions[3].MinHeight = visible ? 100 : 0;

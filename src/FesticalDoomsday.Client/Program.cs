@@ -192,7 +192,10 @@ internal static class Program
         }
     }
 
-    private static void WriteCrash(Exception? exception, string source)
+    /// <summary>The crash log is trimmed to its newest half once it passes this size.</summary>
+    private const long MaxCrashLogBytes = 512 * 1024;
+
+    internal static void WriteCrash(Exception? exception, string source)
     {
         var message = exception?.ToString() ?? "Unknown exception";
         WriteDiagnostic(source, $"pid={Environment.ProcessId}; runtime={RuntimeInformation.FrameworkDescription}{Environment.NewLine}{message}");
@@ -206,11 +209,36 @@ internal static class Program
             var path = !string.IsNullOrEmpty(directory)
                 ? Path.Combine(directory, "FesticalDoomsday-crash.log")
                 : Path.Combine(AppContext.BaseDirectory, "FesticalDoomsday-crash.log");
-            File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{source}] {Environment.NewLine}{message}{Environment.NewLine}");
+            AppendCrashLog(path,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{source}] {Environment.NewLine}{message}{Environment.NewLine}");
         }
         catch
         {
         }
+    }
+
+    /// <summary>
+    /// Appends one entry to the crash log. The file is otherwise unbounded, so
+    /// one crashing day leaves megabytes of stack traces behind: once it passes
+    /// <see cref="MaxCrashLogBytes"/> the oldest half is dropped, starting at an
+    /// entry boundary so a stack trace is never cut in the middle.
+    /// </summary>
+    private static void AppendCrashLog(string path, string entry)
+    {
+        if (File.Exists(path) && new FileInfo(path).Length + entry.Length > MaxCrashLogBytes)
+        {
+            var keepFrom = new FileInfo(path).Length / 2;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            stream.Seek(keepFrom, SeekOrigin.Begin);
+            using var reader = new StreamReader(stream);
+            var tail = reader.ReadToEnd();
+            var boundary = tail.IndexOf('\n');
+            if (boundary >= 0 && boundary + 1 < tail.Length)
+                tail = tail[(boundary + 1)..];
+            File.WriteAllText(path, tail);
+        }
+
+        File.AppendAllText(path, entry);
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

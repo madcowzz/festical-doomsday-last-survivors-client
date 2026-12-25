@@ -4529,7 +4529,13 @@ public sealed class BackendService : IDisposable
             if (report || wasEnabled)
             {
                 EmitRefineryState(false, status, message);
-                Log(message, status == "error" ? "warn" : "info");
+                // "Refinery stopped by user." while nothing was running (an
+                // account without the Refinery building gets this on every
+                // connect) is a Debug line, not a user-facing event.
+                if (wasEnabled || status == "error")
+                    Log(message, status == "error" ? "warn" : "info");
+                else
+                    Log(message, "debug");
             }
         }
 
@@ -13936,8 +13942,10 @@ public sealed class BackendService : IDisposable
                 throw new ArgumentException(
                     "Alliance Auto Help mode must be \"human\", \"fast\", \"instant\" or \"disabled\".");
 
+            bool modeChanged;
             lock (_helpLock)
             {
+                modeChanged = _helpMode != mode;
                 _helpMode = mode;
                 // Apply the new pacing right away instead of waiting out the
                 // delay the previous mode put on the timers.
@@ -13951,9 +13959,14 @@ public sealed class BackendService : IDisposable
                 }
             }
 
-            Log(mode == AllianceHelpModeDisabled
-                ? "Alliance Auto Help disabled."
-                : $"Alliance Auto Help speed set to {DescribeHelpMode(mode)}.");
+            // Re-stating the same pacing is a routine step of connecting an
+            // account: logging it again doubles the line on the console.
+            if (modeChanged)
+                Log(mode == AllianceHelpModeDisabled
+                    ? "Alliance Auto Help disabled."
+                    : $"Alliance Auto Help speed set to {DescribeHelpMode(mode)}.");
+            else
+                Log($"Alliance Auto Help speed is already {DescribeHelpMode(mode)}.", "debug");
             EmitHelpState(mode != AllianceHelpModeDisabled && IsHelpEnabled() ? "waiting" : "off");
         }
 
@@ -14158,9 +14171,22 @@ public sealed class BackendService : IDisposable
                         _totalHelps += assistCount;
                     }
 
-                    EmitHelpState("help_confirmed", true, (int)assistCount);
-                    Log($"Game server accepted Alliance Auto Help for {assistCount} assist(s) " +
-                        $"(contribution {result.Contribution}).");
+                    if (assistCount == 0)
+                    {
+                        // The server answered, but nothing was helped this cycle
+                        // (the same records were already helped a moment ago).
+                        // Reporting that as a confirmed success on the console
+                        // was misleading, so it is a waiting state plus a Debug line.
+                        EmitHelpState("waiting", true, 0);
+                        Log("Alliance Auto Help reply carried 0 assist(s) " +
+                            $"(contribution {result.Contribution}); nothing was helped this cycle.", "debug");
+                    }
+                    else
+                    {
+                        EmitHelpState("help_confirmed", true, (int)assistCount);
+                        Log($"Game server accepted Alliance Auto Help for {assistCount} assist(s) " +
+                            $"(contribution {result.Contribution}).");
+                    }
                     RequestAllianceAssistList();
                 }
 
@@ -14208,8 +14234,11 @@ public sealed class BackendService : IDisposable
                 }
 
                 var pendingCount = result.PendingCount;
+                // One line per record on every list refresh: with a few accounts
+                // each refreshing every couple of seconds this was most of the
+                // console during a help cycle, so it belongs to the Debug level.
                 foreach (var detail in result.Details)
-                    Log($"Alliance assist record: {detail.Describe()}");
+                    Log($"Alliance assist record: {detail.Describe()}", "debug");
                 Log($"Alliance assistance list: {result.DetailsCount} request record(s), " +
                     $"{pendingCount} eligible request record(s).");
                 if (pendingCount <= 0)
@@ -14315,11 +14344,15 @@ public sealed class BackendService : IDisposable
             // MapData may arrive after login, so startup must not turn a saved
             // ON setting into OFF based on incomplete startup state.
 
+            var wasBountyAuto = _bountyAuto;
             _bountyAuto = enabled.Value;
             if (!enabled.Value)
             {
                 SetBountyPhase(BountyPhase.Off, 0, "off");
-                Log("Bounty auto start stopped. A match already in progress is left untouched.");
+                // Startup restores a saved OFF setting through this same path;
+                // only a real ON -> OFF transition is worth a console line.
+                if (wasBountyAuto)
+                    Log("Bounty auto start stopped. A match already in progress is left untouched.");
                 return;
             }
 
@@ -15875,8 +15908,15 @@ public sealed class BackendService : IDisposable
                 or Protocol.GuildAssistHelpOtherReply)
             {
                 HandleAllianceAssistFrame(opcode, body);
-                if (AppLog.Allows("info"))
-                    _emit("notice", Id, new JsonObject { ["name"] = Protocol.Name(opcode) });
+                // Every guild member's help broadcasts an AssistUpdateNotice to
+                // this account. As an info line that was ~60% of the console
+                // during a help cycle, so it is a Debug-only notice now.
+                if (AppLog.Allows("debug"))
+                    _emit("notice", Id, new JsonObject
+                    {
+                        ["name"] = Protocol.Name(opcode),
+                        ["level"] = "debug"
+                    });
             }
         }
 

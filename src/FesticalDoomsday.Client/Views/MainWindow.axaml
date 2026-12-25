@@ -591,6 +591,16 @@
 
                 <Grid Grid.Row="1">
                     <ListBox x:Name="ConsoleList" Classes="console">
+                        <!-- The console holds at most a few hundred lines, so it
+                             does not need a virtualizing panel. With the framework
+                             VirtualizingStackPanel a log flood (bulk insert plus
+                             scroll-to-end) threw "Invalid Arrange rectangle" from
+                             ArrangeOverride, which closed the window. -->
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="models:ConsoleEntry">
                                 <Grid ColumnDefinitions="Auto,Auto,*">

@@ -362,6 +362,53 @@ public class SectionEAvaloniaTests
         });
     }
 
+    /// <summary>
+    /// A guild help storm floods the console: hundreds of lines in a second,
+    /// while the window appends them in batches and scrolls to the newest one.
+    /// With a virtualizing panel the arrange pass threw "Invalid Arrange
+    /// rectangle" and closed the whole window, so the console list must stay a
+    /// plain StackPanel and the flood must not escape as an exception.
+    /// </summary>
+    [Fact]
+    public void ConsoleList_IsNotVirtualized_AndSurvivesALogFlood()
+    {
+        RunOnUi(() =>
+        {
+            // Another test class may have left the shared level at Off.
+            var previousLevel = AppLog.Level;
+            AppLog.Level = LogVerbosity.Normal;
+            var window = new MainWindow(
+                Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json"), false);
+            window.Show();
+            try
+            {
+                var list = window.FindControl<ListBox>("ConsoleList")!;
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Assert.IsType<StackPanel>(list.ItemsPanelRoot);
+
+                for (var line = 0; line < 800; line++)
+                    window.AddLog($"flood line {line}");
+
+                // Drain the pending queue the way the flush timer does and let
+                // the layout pass that follows the batch run.
+                for (var tick = 0; tick < 40; tick++)
+                {
+                    InvokePrivate(window, "FlushConsoleQueue");
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                }
+
+                // The console keeps its own limit plus the trim slack, never all
+                // 800 lines.
+                Assert.InRange(list.ItemCount, 1, 600);
+            }
+            finally
+            {
+                window.Close();
+                AppLog.Level = previousLevel;
+            }
+        });
+    }
+
     [Fact]
     public void LocExtension_NullKey_ConverterDoesNotThrow()
     {

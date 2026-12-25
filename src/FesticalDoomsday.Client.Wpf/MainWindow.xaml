@@ -439,7 +439,19 @@
                     <Button Grid.Column="3" Content="{loc:Loc Key=ClearConsole}" Click="ClearConsole_Click" Padding="9,4" />
                 </Grid>
                 <Grid Grid.Row="1">
-                    <ListBox x:Name="ConsoleList" ItemsSource="{Binding}" />
+                    <!-- The console holds at most a few hundred lines, so it does
+                         not need virtualizing: with the VirtualizingStackPanel a
+                         log flood (bulk insert plus scroll-to-end) makes the panel
+                         arrange against an invalid rectangle. -->
+                    <ListBox x:Name="ConsoleList" ItemsSource="{Binding}"
+                             VirtualizingPanel.IsVirtualizing="False"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
                     <TextBlock x:Name="ConsoleEmptyHint" Text="{loc:Loc Key=ConsoleEmpty}" HorizontalAlignment="Center"
                                VerticalAlignment="Center" Visibility="Collapsed" />
                 </Grid>
