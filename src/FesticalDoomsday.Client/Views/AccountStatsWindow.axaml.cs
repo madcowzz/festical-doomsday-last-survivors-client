@@ -190,6 +190,38 @@ public partial class AccountStatsWindow : Window
             AllianceFortClaimsText.Text = lines.ToString().TrimEnd();
         }
 
+        // ---- Daily free survivor hire --------------------------------------
+        var hireCount = GetUlong(stats, "survivor_hire_count");
+        var normalHires = GetUlong(stats, "survivor_hire_normal_count");
+        var advancedHires = GetUlong(stats, "survivor_hire_advanced_count");
+        var hireTotalText = string.Join(", ", GetArray(stats, "survivor_hire_resources")
+            .Where(resource => GetUlong(resource, "amount") > 0)
+            .Select(FormatFortResource));
+        SurvivorHiresSummaryText.Text =
+            $"{Num(hireCount)} {Text("StatsHiresThisSession")} · " +
+            $"{Text("StatsNormalBanner")} {Num(normalHires)} · " +
+            $"{Text("StatsAdvancedBanner")} {Num(advancedHires)}" +
+            (hireTotalText.Length > 0 ? $" · {Text("StatsTotal")}: {hireTotalText}" : string.Empty);
+
+        var hires = GetArray(stats, "survivor_hires");
+        if (hires.Count == 0)
+        {
+            SurvivorHiresText.Text = Text("StatsNoData");
+        }
+        else
+        {
+            var hireLines = new StringBuilder();
+            for (var index = hires.Count - 1; index >= 0; index--)
+            {
+                var hire = hires[index];
+                var rewards = string.Join(", ", GetArray(hire, "rewards").Select(FormatFortResource));
+                hireLines.AppendLine(
+                    $"{FormatTime(GetString(hire, "t"))}  {BannerName(GetUlong(hire, "hire_type"))}  {rewards}");
+            }
+
+            SurvivorHiresText.Text = hireLines.ToString().TrimEnd();
+        }
+
         // ---- Latest Alliance Technology donation pass ----------------------
         AllianceTechDonationsText.Text = AllianceTechDonationLines(stats);
 
@@ -321,6 +353,15 @@ public partial class AccountStatsWindow : Window
         Application.Current?.TryFindResource(key, out var value) == true && value is IBrush brush
             ? brush
             : Brushes.Gray;
+
+    private static string BannerName(ulong hireType)
+    {
+        if (hireType == Protocol.SurvivorHireTypeNormal)
+            return Localizer.Instance["StatsNormalBanner"];
+        if (hireType == Protocol.SurvivorHireTypeAdvanced)
+            return Localizer.Instance["StatsAdvancedBanner"];
+        return $"#{hireType}";
+    }
 
     private static string ResourceName(long subType)
     {

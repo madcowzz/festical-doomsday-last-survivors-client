@@ -75,6 +75,21 @@ public class AvaloniaWindowSmokeTests
                       ],
                       "alliance_tech_donations": [
                         { "t": "2026-12-07T18:49:00Z", "tech_id": 25001, "tech_name": "Sustained Battle", "level": 1, "is_skill": false, "count": 4 }
+                      ],
+                      "survivor_hire_count": 2,
+                      "survivor_hire_normal_count": 1,
+                      "survivor_hire_advanced_count": 1,
+                      "survivor_hire_resources": [
+                        { "res_type": 1, "sub_type": 3, "amount": 3100 },
+                        { "res_type": 1, "sub_type": 4, "amount": 900 }
+                      ],
+                      "survivor_hires": [
+                        { "t": "2026-12-07T18:50:00Z", "hire_type": 1, "rewards": [
+                          { "res_type": 1, "sub_type": 3, "amount": 3100 }
+                        ] },
+                        { "t": "2026-12-07T18:51:00Z", "hire_type": 2, "rewards": [
+                          { "res_type": 1, "sub_type": 4, "amount": 900 }
+                        ] }
                       ]
                     }
                     """);
@@ -96,6 +111,11 @@ public class AvaloniaWindowSmokeTests
                 Assert.Contains(texts, text => text.Contains("Last Alliance Technology donations"));
                 Assert.Contains(texts, text => text.Contains("Sustained Battle"));
                 Assert.Contains(texts, text => text.Contains("4 donation(s)"));
+                Assert.Contains(texts, text => text.Contains("Daily free survivor hire")); // survivor hire section
+                Assert.Contains(texts, text => text.Contains("2 free hire(s) this session"));
+                Assert.Contains(texts, text => text.Contains("normal banner 1") && text.Contains("advanced banner 1"));
+                Assert.Contains(texts, text => text.Contains("3,100 Food")); // hire rewards total
+                Assert.Contains(texts, text => text.Contains("900 Wood"));
             }
             finally
             {

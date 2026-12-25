@@ -147,6 +147,46 @@ public class SessionStatsTests
     }
 
     [Fact]
+    public void SurvivorHires_TrackBannerCountsTotalsAndHistory()
+    {
+        var stats = new SessionStats();
+        var t0 = new DateTime(2026, 12, 7, 18, 0, 0, DateTimeKind.Utc);
+
+        stats.NoteSurvivorHire(Protocol.SurvivorHireTypeNormal,
+        [
+            Grant(Protocol.FoodSubType, 500),
+            Grant(Protocol.WoodSubType, 250),
+            Grant(Protocol.FoodSubType, 0) // zero-value grants are dropped
+        ], t0);
+        stats.NoteSurvivorHire(Protocol.SurvivorHireTypeAdvanced,
+            [Grant(Protocol.FoodSubType, 1000)], t0.AddHours(1));
+        stats.NoteSurvivorHire(Protocol.SurvivorHireTypeNormal,
+            [Grant(Protocol.SteelSubType, 40)], t0.AddHours(2));
+
+        var snapshot = stats.Snapshot(t0.AddHours(3));
+        Assert.Equal(3, snapshot.SurvivorHireCount);
+        Assert.Equal(2, snapshot.SurvivorHireNormalCount);
+        Assert.Equal(1, snapshot.SurvivorHireAdvancedCount);
+        Assert.Equal(1500UL, Assert.Single(snapshot.SurvivorHireTotals,
+            reward => reward.ResType == Protocol.BasicResourceType &&
+                      reward.SubType == Protocol.FoodSubType).Value);
+        Assert.Equal(250UL, Assert.Single(snapshot.SurvivorHireTotals,
+            reward => reward.SubType == Protocol.WoodSubType).Value);
+        Assert.Equal(3, snapshot.RecentSurvivorHires.Count);
+        Assert.Equal(Protocol.SurvivorHireTypeNormal, snapshot.RecentSurvivorHires[0].HireType);
+        Assert.Equal(2, snapshot.RecentSurvivorHires[0].Rewards.Count);
+        Assert.Equal(t0, snapshot.RecentSurvivorHires[0].AtUtc);
+
+        stats.Reset();
+        snapshot = stats.Snapshot(t0.AddHours(4));
+        Assert.Equal(0, snapshot.SurvivorHireCount);
+        Assert.Equal(0, snapshot.SurvivorHireNormalCount);
+        Assert.Equal(0, snapshot.SurvivorHireAdvancedCount);
+        Assert.Empty(snapshot.SurvivorHireTotals);
+        Assert.Empty(snapshot.RecentSurvivorHires);
+    }
+
+    [Fact]
     public void Reset_ClearsTheWholeSession()
     {
         var stats = new SessionStats();
@@ -155,6 +195,7 @@ public class SessionStatsTests
         stats.NoteGatherMarch([Grant(Protocol.FoodSubType, 300)], 1, 2, -1, t0);
         stats.BeginAllianceTechPass();
         stats.NoteAllianceTechDonation(25001, "Sustained Battle", 1, false, 1, t0);
+        stats.NoteSurvivorHire(Protocol.SurvivorHireTypeNormal, [Grant(Protocol.FoodSubType, 10)], t0);
 
         stats.Reset();
 
@@ -165,6 +206,7 @@ public class SessionStatsTests
         Assert.Empty(snapshot.PowerSamples);
         Assert.Empty(snapshot.RecentGathers);
         Assert.Empty(snapshot.AllianceTechDonations);
+        Assert.Empty(snapshot.RecentSurvivorHires);
     }
 }
 

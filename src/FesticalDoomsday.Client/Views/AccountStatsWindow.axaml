@@ -135,6 +135,21 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Daily free survivor hire -->
+                    <Border Background="{StaticResource CardGradientBrush}"
+                            BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            CornerRadius="14" Padding="16,14">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{loc:Loc Key=StatsSurvivorHires}" FontWeight="Bold" FontSize="13"
+                                           Foreground="{StaticResource InkBrush}" />
+                                <TextBlock Grid.Column="1" x:Name="SurvivorHiresSummaryText" Classes="caption" FontSize="11.5" />
+                            </Grid>
+                            <TextBlock x:Name="SurvivorHiresText" FontSize="12" TextWrapping="Wrap"
+                                       FontFamily="Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Latest Alliance Technology donation pass -->
                     <Border Background="{StaticResource CardGradientBrush}"
                             BorderBrush="{StaticResource LineBrush}" BorderThickness="1"

@@ -3635,6 +3635,39 @@ public sealed class BackendService : IDisposable
 
             var allianceTechDonations = BuildAllianceTechDonationsJson(stats.AllianceTechDonations);
 
+            var survivorHireResources = new JsonArray();
+            foreach (var resource in stats.SurvivorHireTotals)
+            {
+                survivorHireResources.Add(new JsonObject
+                {
+                    ["res_type"] = resource.ResType,
+                    ["sub_type"] = resource.SubType,
+                    ["amount"] = resource.Value
+                });
+            }
+
+            var survivorHires = new JsonArray();
+            foreach (var hire in stats.RecentSurvivorHires)
+            {
+                var rewards = new JsonArray();
+                foreach (var reward in hire.Rewards)
+                {
+                    rewards.Add(new JsonObject
+                    {
+                        ["res_type"] = reward.ResType,
+                        ["sub_type"] = reward.SubType,
+                        ["amount"] = reward.Value
+                    });
+                }
+
+                survivorHires.Add(new JsonObject
+                {
+                    ["t"] = hire.AtUtc.ToString("o", CultureInfo.InvariantCulture),
+                    ["hire_type"] = hire.HireType,
+                    ["rewards"] = rewards
+                });
+            }
+
             _emit("account_stats", Id, new JsonObject
             {
                 ["known"] = stats.HasBaseline,
@@ -3665,7 +3698,12 @@ public sealed class BackendService : IDisposable
                 ["alliance_fort_claim_count"] = stats.AllianceFortClaimCount,
                 ["alliance_fort_resources"] = allianceFortTotals,
                 ["alliance_fort_claims"] = allianceFortClaims,
-                ["alliance_tech_donations"] = allianceTechDonations
+                ["alliance_tech_donations"] = allianceTechDonations,
+                ["survivor_hire_count"] = stats.SurvivorHireCount,
+                ["survivor_hire_normal_count"] = stats.SurvivorHireNormalCount,
+                ["survivor_hire_advanced_count"] = stats.SurvivorHireAdvancedCount,
+                ["survivor_hire_resources"] = survivorHireResources,
+                ["survivor_hires"] = survivorHires
             });
         }
 
@@ -8946,7 +8984,9 @@ public sealed class BackendService : IDisposable
             var summary = reply!.Rewards.Count > 0
                 ? string.Join(", ", reply.Rewards.Select(reward => $"{reward.Value}x{reward.SubType}"))
                 : "no rewards";
+            _stats.NoteSurvivorHire(hireType, reply.Rewards, DateTime.UtcNow);
             Log($"Free survivor hire ({hireTypeName}) succeeded; rewards {summary}.");
+            EmitAccountStats();
             return new FreeSurvivorHireAttempt(false, true, null, reply.Rewards);
         }
 

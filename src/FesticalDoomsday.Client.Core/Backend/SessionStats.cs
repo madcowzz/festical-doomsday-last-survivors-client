@@ -22,6 +22,9 @@ public sealed record AllianceFortClaimRecord(DateTime AtUtc, IReadOnlyList<Resou
 public sealed record AllianceTechDonationRecord(
     DateTime AtUtc, uint TechId, string TechName, uint Level, bool IsSkill, int Count);
 
+/// <summary>One successful daily free survivor hire and the rewards its reply paid.</summary>
+public sealed record SurvivorHireRecord(DateTime AtUtc, uint HireType, IReadOnlyList<ResourceGrant> Rewards);
+
 /// <summary>Point-in-time copy of everything <see cref="SessionStats"/> tracked.</summary>
 public sealed record SessionStatsSnapshot(
     DateTime? ConnectedAtUtc,
@@ -45,7 +48,12 @@ public sealed record SessionStatsSnapshot(
     int AllianceFortClaimCount,
     IReadOnlyList<ResourceGrant> AllianceFortTotals,
     IReadOnlyList<AllianceFortClaimRecord> RecentAllianceFortClaims,
-    IReadOnlyList<AllianceTechDonationRecord> AllianceTechDonations);
+    IReadOnlyList<AllianceTechDonationRecord> AllianceTechDonations,
+    int SurvivorHireCount,
+    int SurvivorHireNormalCount,
+    int SurvivorHireAdvancedCount,
+    IReadOnlyList<ResourceGrant> SurvivorHireTotals,
+    IReadOnlyList<SurvivorHireRecord> RecentSurvivorHires);
 
 /// <summary>
 /// Per-session statistics of one account, from the moment its first base
@@ -64,6 +72,7 @@ public sealed class SessionStats
     private const int MaxResearchUpgrades = 100;
     private const int MaxHeroUpgrades = 100;
     private const int MaxRecentAllianceFortClaims = 100;
+    private const int MaxRecentSurvivorHires = 50;
 
     private readonly object _lock = new();
     private DateTime? _connectedAtUtc;
@@ -85,6 +94,11 @@ public sealed class SessionStats
     private readonly List<AllianceFortClaimRecord> _recentAllianceFortClaims = [];
     private int _allianceFortClaimCount;
     private readonly List<AllianceTechDonationRecord> _allianceTechDonations = [];
+    private int _survivorHireCount;
+    private int _survivorHireNormalCount;
+    private int _survivorHireAdvancedCount;
+    private readonly Dictionary<(uint ResType, uint SubType), ulong> _survivorHireTotals = new();
+    private readonly List<SurvivorHireRecord> _recentSurvivorHires = [];
 
     /// <summary>Forget everything (disconnect / fresh session).</summary>
     public void Reset()
@@ -110,6 +124,11 @@ public sealed class SessionStats
             _recentAllianceFortClaims.Clear();
             _allianceFortClaimCount = 0;
             _allianceTechDonations.Clear();
+            _survivorHireCount = 0;
+            _survivorHireNormalCount = 0;
+            _survivorHireAdvancedCount = 0;
+            _survivorHireTotals.Clear();
+            _recentSurvivorHires.Clear();
         }
     }
 
@@ -252,6 +271,51 @@ public sealed class SessionStats
         }
     }
 
+    /// <summary>
+    /// Record one successful daily free survivor hire (normal or advanced
+    /// banner) and the rewards its reply paid.
+    /// </summary>
+    public void NoteSurvivorHire(uint hireType, IReadOnlyList<ResourceGrant> rewards, DateTime nowUtc)
+    {
+        var credited = rewards
+            .Where(reward => reward.Value > 0)
+            .Select(reward => new ResourceGrant
+            {
+                ResType = reward.ResType,
+                SubType = reward.SubType,
+                Value = reward.Value
+            })
+            .ToArray();
+
+        lock (_lock)
+        {
+            if (_survivorHireCount < int.MaxValue)
+                _survivorHireCount++;
+            if (hireType == Protocol.SurvivorHireTypeAdvanced)
+            {
+                if (_survivorHireAdvancedCount < int.MaxValue)
+                    _survivorHireAdvancedCount++;
+            }
+            else if (hireType == Protocol.SurvivorHireTypeNormal)
+            {
+                if (_survivorHireNormalCount < int.MaxValue)
+                    _survivorHireNormalCount++;
+            }
+
+            foreach (var reward in credited)
+            {
+                var key = (reward.ResType, reward.SubType);
+                var total = _survivorHireTotals.GetValueOrDefault(key);
+                _survivorHireTotals[key] =
+                    total > ulong.MaxValue - reward.Value ? ulong.MaxValue : total + reward.Value;
+            }
+
+            _recentSurvivorHires.Add(new SurvivorHireRecord(nowUtc, hireType, credited));
+            if (_recentSurvivorHires.Count > MaxRecentSurvivorHires)
+                _recentSurvivorHires.RemoveAt(0);
+        }
+    }
+
     /// <summary>Record one building level-up (fromLevel 0 = newly placed building).</summary>
     public void NoteUpgrade(uint buildingType, uint fromLevel, uint level, string buildingName, DateTime nowUtc)
     {
@@ -327,7 +391,21 @@ public sealed class SessionStats
                     })
                     .ToArray(),
                 _recentAllianceFortClaims.ToArray(),
-                _allianceTechDonations.ToArray());
+                _allianceTechDonations.ToArray(),
+                _survivorHireCount,
+                _survivorHireNormalCount,
+                _survivorHireAdvancedCount,
+                _survivorHireTotals
+                    .OrderBy(pair => pair.Key.ResType)
+                    .ThenBy(pair => pair.Key.SubType)
+                    .Select(pair => new ResourceGrant
+                    {
+                        ResType = pair.Key.ResType,
+                        SubType = pair.Key.SubType,
+                        Value = pair.Value
+                    })
+                    .ToArray(),
+                _recentSurvivorHires.ToArray());
         }
     }
 }
