@@ -152,6 +152,10 @@ public static class ProtocolBindings
         new("CompressPackage", "KMsgGs2ClcompressPackage", 0x04B3),
         new("GuildBldgList", "KMsgCl2GsguildBuildingListRequest", 0x2870),
         new("GuildCapture", "KMsgGs2ClguildCaptrueActiveBuildingNotice", 0x2EEF),
+        new("SurvivorHireRequest", "KMsgCl2GsrecruitRequest", 0x2909),
+        new("SurvivorHireReply", "KMsgGs2ClrecruitReply", 0x290A),
+        new("NormalSurvivorHireNotice", "KMsgGs2ClnormalRecruitNotice", 0x290B),
+        new("AdvancedSurvivorHireNotice", "KMsgGs2CladvancedRecruitNotice", 0x290C),
     };
 
     /// <summary>
@@ -200,7 +204,6 @@ public static class ProtocolBindings
         new("Burst28EF", "KMsgCl2GscollectInfoRequest", 0x28EF),
         new("Burst311E", "KMsgCl2GsmiscNewMarchingQueueDataRequest", 0x311E),
         new("Burst2CE3", "KMsgCl2GsguildMileStoneInfoRequest", 0x2CE3),
-        new("Burst33FC", "KMsgCl2GscitySurvivorInfoListRequest", 0x33FC),
         new("Burst379D", "KMsgCl2GsmallGiveSendLogDataRequest", 0x379D),
         new("Burst32F4", "KMsgCl2GsfreeArenaLiteTopRankRequest", 0x32F4),
         new("Burst3A42", "KMsgCl2GsplayerQueryNationByIpRequest", 0x3A42),

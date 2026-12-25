@@ -42,6 +42,9 @@ internal sealed class BackendCommand
     public ulong? Amount { get; init; }
     public JsonElement? FarmPlan { get; init; }
 
+    /// <summary>Daily free survivor hire banner type: 1 = normal, 2 = advanced (omit = both).</summary>
+    public uint? SurvivorHireType { get; init; }
+
     /// <summary>Generation token of an internal auto-disconnect/reconnect cycle command (0 = not a cycle command).</summary>
     public int AutoCycleGeneration { get; init; }
 
@@ -125,6 +128,7 @@ internal sealed class BackendCommand
                 QueueIndex = ReadUInt(root, "queue_index"),
                 SubType = ReadUInt(root, "sub_type"),
                 Amount = ReadULong(root, "amount"),
+                SurvivorHireType = ReadUInt(root, "type"),
                 FarmPlan = root.TryGetProperty("plan", out var farmPlan) &&
                            farmPlan.ValueKind == JsonValueKind.Object
                     ? farmPlan.Clone()
@@ -1910,6 +1914,20 @@ public sealed class BackendService : IDisposable
         private readonly Queue<(ulong Target, uint SubType, ulong Amount, ulong TargetEntity)> _carriagePending = new();
         private ulong _capacityQueryTarget;
 
+        // ---- Survivor free hire (daily) -------------------------------------
+        private readonly object _survivorHireLock = new();
+        private TaskCompletionSource<SurvivorHireReplyResult>? _survivorHirePending;
+        private uint _survivorHirePendingType;
+        // Latest server survivor-hire state, from the startup / update notices.
+        private bool _survivorHireNormalNoticeKnown;
+        private long _survivorHireNormalNextTime;
+        private uint _survivorHireNormalUsedCount;
+        private bool _survivorHireAdvancedNoticeKnown;
+        private long _survivorHireAdvancedNextTime;
+        private uint _survivorHireAdvancedUsedCount;
+        private long _survivorHireBannerNextTime;
+        private uint _survivorHireBannerDailyFree;
+
         // ---- Bounty turntable (the wheel) -----------------------------------
         private readonly object _spinLock = new();
         private volatile bool _autoSpin;
@@ -2072,6 +2090,9 @@ public sealed class BackendService : IDisposable
                     break;
                 case "gift_collect":
                     HandleGiftCollect(command.GiftCollectGeneration);
+                    break;
+                case "survivor_free_hire":
+                    RunFreeSurvivorHire(command.SurvivorHireType);
                     break;
                 case "alliance_tech_donate":
                     HandleAllianceTechDonate(command.AllianceTechGeneration, command.Count);
@@ -8546,6 +8567,293 @@ public sealed class BackendService : IDisposable
             pending?.TrySetResult(reply);
         }
 
+        // ---- Daily free survivor hire helpers --------------------------------
+
+        /// <summary>
+        /// Daily free survivor hire: one free hire per banner type (normal +
+        /// advanced by default, matching the capture). Only the free request
+        /// (Type only) is sent — the paid hire that spends transmitter items is
+        /// a different flow and is not driven by this client. The reply is
+        /// either a success with rewards or an error (e.g. no free hires left).
+        /// </summary>
+        private void RunFreeSurvivorHire(uint? requestedHireType)
+        {
+            var game = _game;
+            if (game is null)
+            {
+                _emit("survivor_free_hire_result", Id, new JsonObject
+                {
+                    ["success"] = false,
+                    ["error"] = "not connected"
+                });
+                return;
+            }
+
+            var hireTypes = requestedHireType is { } only
+                ? new[] { only }
+                : new[] { Protocol.SurvivorHireTypeNormal, Protocol.SurvivorHireTypeAdvanced };
+            foreach (var hireType in hireTypes)
+                RunFreeSurvivorHireForType(game, hireType);
+        }
+
+        private void RunFreeSurvivorHireForType(GameClient game, uint hireType)
+        {
+            var hireTypeName = hireType == Protocol.SurvivorHireTypeAdvanced ? "advanced" : "normal";
+            if (!IsFreeSurvivorHireAvailable(hireType))
+            {
+                _emit("survivor_free_hire_result", Id, new JsonObject
+                {
+                    ["hire_type"] = hireType,
+                    ["success"] = false,
+                    ["skipped"] = true,
+                    ["error"] = "no free survivor hire available"
+                });
+                Log($"Free survivor hire ({hireTypeName}): skipped, no free hire available until the next reset.");
+                return;
+            }
+
+            var reply = SendSurvivorHireAndAwait(game, hireType);
+            var rewards = new JsonArray();
+            if (reply is not null)
+            {
+                foreach (var reward in reply.Rewards)
+                {
+                    rewards.Add(new JsonObject
+                    {
+                        ["res_type"] = reward.ResType,
+                        ["sub_type"] = reward.SubType,
+                        ["value"] = reward.Value
+                    });
+                }
+            }
+
+            var success = reply is not null && reply.ErrorCode == 0;
+            var error = reply is null
+                ? "no reply from the server"
+                : reply.ErrorCode == 0 ? null : $"server error {reply.ErrorCode}";
+            uint usedCount;
+            lock (_survivorHireLock)
+            {
+                usedCount = hireType == Protocol.SurvivorHireTypeAdvanced
+                    ? _survivorHireAdvancedUsedCount
+                    : _survivorHireNormalUsedCount;
+            }
+
+            _emit("survivor_free_hire_result", Id, new JsonObject
+            {
+                ["hire_type"] = hireType,
+                ["success"] = success,
+                ["error_code"] = reply?.ErrorCode ?? -1,
+                ["error"] = error,
+                ["used_count"] = usedCount,
+                ["rewards"] = rewards
+            });
+
+            if (!success)
+            {
+                Log($"Free survivor hire ({hireTypeName}) failed: {error}.", "warn");
+                return;
+            }
+
+            var summary = reply!.Rewards.Count > 0
+                ? string.Join(", ", reply.Rewards.Select(reward => $"{reward.Value}x{reward.SubType}"))
+                : "no rewards";
+            Log($"Free survivor hire ({hireTypeName}) succeeded; rewards {summary}.");
+        }
+
+        /// <summary>
+        /// Whether the server's latest survivor-hire notice reports a free hire
+        /// for this banner type. NextHireTime 0 or in the past means free
+        /// available; unknown state (notice not seen yet) is treated as
+        /// available so a manual run still works right after login.
+        /// </summary>
+        private static bool IsSurvivorHireTimeAvailable(long nextHireTime, long nowUnix) =>
+            nextHireTime == 0 || nextHireTime <= nowUnix;
+
+        private bool IsFreeSurvivorHireAvailable(uint hireType)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            lock (_survivorHireLock)
+            {
+                return hireType switch
+                {
+                    Protocol.SurvivorHireTypeNormal =>
+                        !_survivorHireNormalNoticeKnown ||
+                        IsSurvivorHireTimeAvailable(_survivorHireNormalNextTime, now),
+                    Protocol.SurvivorHireTypeAdvanced =>
+                        !_survivorHireAdvancedNoticeKnown ||
+                        IsSurvivorHireTimeAvailable(_survivorHireAdvancedNextTime, now),
+                    _ => true
+                };
+            }
+        }
+
+        /// <summary>Send one free survivor-hire request (Type only) and wait for its reply (15 s).</summary>
+        private SurvivorHireReplyResult? SendSurvivorHireAndAwait(GameClient game, uint hireType)
+        {
+            var completion = new TaskCompletionSource<SurvivorHireReplyResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_survivorHireLock)
+            {
+                if (_survivorHirePending is not null)
+                    return null;
+                _survivorHirePending = completion;
+                _survivorHirePendingType = hireType;
+            }
+
+            try
+            {
+                game.Send(Protocol.BuildSurvivorHireRequest(hireType));
+            }
+            catch (Exception exception) when (exception is IOException or SocketException
+                                               or ObjectDisposedException or InvalidOperationException)
+            {
+                ClearSurvivorHirePending(completion);
+                Log($"Free survivor hire ({hireType}): send failed: {exception.Message}", "warn");
+                return null;
+            }
+
+            try
+            {
+                if (!completion.Task.Wait(TimeSpan.FromSeconds(15)))
+                {
+                    ClearSurvivorHirePending(completion);
+                    return null;
+                }
+            }
+            catch (AggregateException) when (completion.Task.IsCanceled)
+            {
+                ClearSurvivorHirePending(completion);
+                return null;
+            }
+
+            return completion.Task.Result;
+        }
+
+        private void ClearSurvivorHirePending(TaskCompletionSource<SurvivorHireReplyResult> completion)
+        {
+            lock (_survivorHireLock)
+            {
+                if (ReferenceEquals(_survivorHirePending, completion))
+                    _survivorHirePending = null;
+            }
+        }
+
+        private void CompleteSurvivorHireReply(SurvivorHireReplyResult reply)
+        {
+            TaskCompletionSource<SurvivorHireReplyResult>? pending;
+            lock (_survivorHireLock)
+            {
+                if (_survivorHirePending is null)
+                    return;
+                // A late reply to a timed-out hire must not complete the next
+                // hire's await: match the echoed hire type (0 = omitted).
+                if (reply.HireType != 0 && _survivorHirePendingType != reply.HireType)
+                    return;
+                pending = _survivorHirePending;
+                _survivorHirePending = null;
+            }
+            pending?.TrySetResult(reply);
+        }
+
+        private void CancelSurvivorHirePending()
+        {
+            TaskCompletionSource<SurvivorHireReplyResult>? pending;
+            lock (_survivorHireLock)
+            {
+                pending = _survivorHirePending;
+                _survivorHirePending = null;
+            }
+            pending?.TrySetCanceled();
+        }
+
+        private void HandleNormalSurvivorHireNotice(byte[] body)
+        {
+            try
+            {
+                var notice = Protocol.ParseNormalSurvivorHireNotice(body);
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                lock (_survivorHireLock)
+                {
+                    _survivorHireNormalNoticeKnown = true;
+                    _survivorHireNormalNextTime = notice.NextHireTime;
+                    _survivorHireNormalUsedCount = notice.UsedCount;
+                }
+                var available = IsSurvivorHireTimeAvailable(notice.NextHireTime, now);
+                _emit("survivor_hire_notice", Id, new JsonObject
+                {
+                    ["kind"] = "normal",
+                    ["next_hire_time"] = notice.NextHireTime,
+                    ["used_count"] = notice.UsedCount,
+                    ["available"] = available
+                });
+            }
+            catch (ProtocolError exception)
+            {
+                Log($"Could not decode the normal survivor-hire notice: {exception.Message}", "warn");
+            }
+        }
+
+        private void HandleAdvancedSurvivorHireNotice(byte[] body)
+        {
+            try
+            {
+                var notice = Protocol.ParseAdvancedSurvivorHireNotice(body);
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                lock (_survivorHireLock)
+                {
+                    _survivorHireAdvancedNoticeKnown = true;
+                    _survivorHireAdvancedNextTime = notice.NextHireTime;
+                    _survivorHireAdvancedUsedCount = notice.AccumulativeUsedCount;
+                }
+                var available = IsSurvivorHireTimeAvailable(notice.NextHireTime, now);
+                _emit("survivor_hire_notice", Id, new JsonObject
+                {
+                    ["kind"] = "advanced",
+                    ["next_hire_time"] = notice.NextHireTime,
+                    ["accumulative_used_count"] = notice.AccumulativeUsedCount,
+                    ["guarantee_trigger_count"] = notice.GuaranteeTriggerCount,
+                    ["is_chessboard_flag"] = notice.IsChessboardFlag,
+                    ["available"] = available
+                });
+            }
+            catch (ProtocolError exception)
+            {
+                Log($"Could not decode the advanced survivor-hire notice: {exception.Message}", "warn");
+            }
+        }
+
+        private void HandleSurvivorHireBannerNotice(byte[] body)
+        {
+            try
+            {
+                var notice = Protocol.ParseSurvivorHireBannerNotice(body);
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                bool available;
+                lock (_survivorHireLock)
+                {
+                    _survivorHireBannerNextTime = notice.NextHireTime;
+                    _survivorHireBannerDailyFree = notice.DailyFreeCount;
+                    available = _survivorHireBannerDailyFree > 0 ||
+                                IsSurvivorHireTimeAvailable(_survivorHireBannerNextTime, now);
+                }
+                _emit("survivor_hire_notice", Id, new JsonObject
+                {
+                    ["kind"] = "banner",
+                    ["count"] = notice.Count,
+                    ["next_hire_time"] = notice.NextHireTime,
+                    ["daily_count"] = notice.DailyCount,
+                    ["daily_free_count"] = notice.DailyFreeCount,
+                    ["next_guarantee_count"] = notice.NextGuaranteeCount,
+                    ["available"] = available
+                });
+            }
+            catch (ProtocolError exception)
+            {
+                Log($"Could not decode the survivor hire banner notice: {exception.Message}", "warn");
+            }
+        }
+
         private void CollectAllianceFortRewards(GameClient game, GiftCollectOutcome outcome) =>
             ApplyAllianceFortClaim(AwaitAllianceFortClaim(game), outcome);
 
@@ -14921,6 +15229,25 @@ public sealed class BackendService : IDisposable
                 case Protocol.ChickenTurntableReply:
                     HandleChickenTurntableReply(body);
                     break;
+                case Protocol.SurvivorHireReply:
+                    try
+                    {
+                        CompleteSurvivorHireReply(Protocol.ParseSurvivorHireReply(body));
+                    }
+                    catch (ProtocolError exception)
+                    {
+                        Log($"Could not decode the survivor-hire reply: {exception.Message}", "warn");
+                    }
+                    break;
+                case Protocol.NormalSurvivorHireNotice:
+                    HandleNormalSurvivorHireNotice(body);
+                    break;
+                case Protocol.AdvancedSurvivorHireNotice:
+                    HandleAdvancedSurvivorHireNotice(body);
+                    break;
+                case Protocol.SurvivorHireBannerNotice:
+                    HandleSurvivorHireBannerNotice(body);
+                    break;
                 case Protocol.GuildBaseInfoReply:
                     try
                     {
@@ -15962,6 +16289,7 @@ public sealed class BackendService : IDisposable
             CompleteGiftStep(new GiftStepReply(-1, 0, 0, 0, 0), force: true);
             CompleteAllianceTechStep(new AllianceTechStepReply(-1, null, null), force: true);
             CompleteAllianceFortClaim(new AllianceFortClaimResult(Array.Empty<ResourceGrant>(), -1));
+            CancelSurvivorHirePending();
         }
 
         private void Disconnect(string message = "Disconnected by user.")
@@ -15999,6 +16327,7 @@ public sealed class BackendService : IDisposable
 
             CompleteGiftStep(new GiftStepReply(-1, 0, 0, 0, 0), force: true);
             CompleteAllianceFortClaim(new AllianceFortClaimResult(Array.Empty<ResourceGrant>(), -1));
+            CancelSurvivorHirePending();
             lock (_giftStateLock)
             {
                 _giftCollectTcs?.TrySetResult(new GiftCollectOutcome { Error = "disconnected" });

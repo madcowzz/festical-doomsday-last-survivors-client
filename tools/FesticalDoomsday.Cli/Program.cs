@@ -157,6 +157,9 @@ static void PrintHelp()
           alliance_tech_set (global, no account needed), alliance_tech_donate
           auto_connect_set (global, no account needed)
           farm_plan, farm_state, farm_recall, farm_resume
+          survivor_free_hire (daily free survivor hire: one request per available
+            type (server survivor-hire notices gate it), optional "type" 1 = normal,
+            2 = advanced; omit to run both; emits survivor_free_hire_result)
           account_stats (session statistics: power/resource growth, march gathers)
 
         Account commands use "account" (the account JSON file path). Optional

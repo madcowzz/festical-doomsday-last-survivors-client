@@ -151,6 +151,21 @@ public sealed record GuildGiftClaimResult(uint Type, ulong UniqueId, int ErrorCo
 /// <summary>Alliance Fort resources returned by a player-resource claim.</summary>
 public sealed record AllianceFortClaimResult(IReadOnlyList<ResourceGrant> Resources, int ErrorCode);
 
+/// <summary>Decoded <c>MsgGS2CLRecruitReply</c> (opcode 0x290A): one free survivor hire pull and its rewards.</summary>
+public sealed record SurvivorHireReplyResult(
+    uint HireType, uint RequestedCount, bool HireAll, IReadOnlyList<ResourceGrant> Rewards, int ErrorCode);
+
+/// <summary>Decoded <c>MsgGS2CLNormalRecruitNotice</c> (opcode 0x290B): normal survivor-hire availability.</summary>
+public sealed record NormalSurvivorHireNoticeResult(long NextHireTime, uint UsedCount);
+
+/// <summary>Decoded <c>MsgGS2CLAdvancedRecruitNotice</c> (opcode 0x290C): advanced survivor-hire availability.</summary>
+public sealed record AdvancedSurvivorHireNoticeResult(
+    long NextHireTime, uint AccumulativeUsedCount, uint GuaranteeTriggerCount, bool IsChessboardFlag);
+
+/// <summary>Decoded <c>MsgGS2CLSurvivorRecruitNotice</c> (opcode 0x33B7): the survivor hire banner state.</summary>
+public sealed record SurvivorHireBannerNoticeResult(
+    uint Count, long NextHireTime, uint DailyCount, uint DailyFreeCount, uint NextGuaranteeCount);
+
 /// <summary>One activity task slot as pushed by the server (TaskStatus 2 = claimable).</summary>
 public sealed record ActivityTaskEntry(uint TaskId, uint Status, ulong Value);
 
@@ -1129,6 +1144,15 @@ public static class Protocol
     public const ushort HsArmy = GuildBldgList;
     public const ushort ArmyAnnounce = GuildCapture;
 
+    // ---- free survivor hire (daily pulls) + availability notices ----------
+    public const ushort SurvivorHireRequest = 0x2909;
+    public const ushort SurvivorHireReply = 0x290A;
+    public const ushort NormalSurvivorHireNotice = 0x290B;
+    public const ushort AdvancedSurvivorHireNotice = 0x290C;
+    public const ushort SurvivorHireBannerNotice = 0x33B7;
+    public const uint SurvivorHireTypeNormal = 1;
+    public const uint SurvivorHireTypeAdvanced = 2;
+
     // --- 0x04B3 container layout -------------------------------------------
     public const int PkgHeader = 8;
     public const int PkgRaw = 0;
@@ -1167,7 +1191,12 @@ public static class Protocol
         [Move] = "MOVE",
         [MoveAck] = "MOVE_ACK",
         [LsLoginReq] = "LS_LOGIN_REQ",
-        [LsLoginReply] = "LS_LOGIN_REPLY"
+        [LsLoginReply] = "LS_LOGIN_REPLY",
+        [SurvivorHireRequest] = "SURVIVOR_HIRE_REQUEST",
+        [SurvivorHireReply] = "SURVIVOR_HIRE_REPLY",
+        [NormalSurvivorHireNotice] = "NORMAL_SURVIVOR_HIRE_NOTICE",
+        [AdvancedSurvivorHireNotice] = "ADVANCED_SURVIVOR_HIRE_NOTICE",
+        [SurvivorHireBannerNotice] = "SURVIVOR_HIRE_BANNER_NOTICE"
     };
 
     // ----------------------------- protobuf basics --------------------------
@@ -1765,6 +1794,68 @@ public static class Protocol
             FVarint(LayoutField(message, "ActivityId", 1), activityId),
             FVarint(LayoutField(message, "Count", 2), count));
         return Pack(ChickenTurntableRequest, body);
+    }
+
+    /// <summary>
+    /// One daily free survivor hire. KMsgCl2GsrecruitRequest carries Type(1)
+    /// (1 = normal banner, 2 = advanced banner). A free pull omits
+    /// RecruitNum/IsAll; the paid hire (transmitter items) is a different flow
+    /// and is intentionally not built here.
+    /// </summary>
+    public static byte[] BuildSurvivorHireRequest(uint hireType)
+    {
+        if (hireType != SurvivorHireTypeNormal && hireType != SurvivorHireTypeAdvanced)
+            throw new ArgumentException("Survivor hire type must be 1 (normal) or 2 (advanced).", nameof(hireType));
+        const string message = "MsgCL2GSRecruitRequest";
+        return Pack(SurvivorHireRequest, FVarint(LayoutField(message, "Type", 1), hireType));
+    }
+
+    /// <summary>Decode <c>MsgGS2CLRecruitReply</c> (0x290A): hire type, reward set and error code.</summary>
+    public static SurvivorHireReplyResult ParseSurvivorHireReply(byte[] body)
+    {
+        const string message = "MsgGS2CLRecruitReply";
+        var fields = Parse(body);
+        return new SurvivorHireReplyResult(
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "Type", 1))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "RecruitNum", 4))),
+            GetVarint(fields, LayoutField(message, "IsAll", 2)) != 0,
+            ParseRefineryResourceSet(GetBytes(fields, LayoutField(message, "Set", 3))),
+            CheckedInt32(GetVarint(fields, LayoutField(message, "ErrorCode", 99))));
+    }
+
+    /// <summary>Decode <c>MsgGS2CLNormalRecruitNotice</c> (0x290B): normal survivor-hire availability.</summary>
+    public static NormalSurvivorHireNoticeResult ParseNormalSurvivorHireNotice(byte[] body)
+    {
+        const string message = "MsgGS2CLNormalRecruitNotice";
+        var fields = Parse(body);
+        return new NormalSurvivorHireNoticeResult(
+            unchecked((long)GetVarint(fields, LayoutField(message, "NextRecruitTime", 1))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "Count", 2))));
+    }
+
+    /// <summary>Decode <c>MsgGS2CLAdvancedRecruitNotice</c> (0x290C): advanced survivor-hire availability.</summary>
+    public static AdvancedSurvivorHireNoticeResult ParseAdvancedSurvivorHireNotice(byte[] body)
+    {
+        const string message = "MsgGS2CLAdvancedRecruitNotice";
+        var fields = Parse(body);
+        return new AdvancedSurvivorHireNoticeResult(
+            unchecked((long)GetVarint(fields, LayoutField(message, "NextRecruitTime", 1))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "AccumulativeRecruitCout", 2))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "TriggerRecruitCount", 3))),
+            GetVarint(fields, LayoutField(message, "IsChessboardFlag", 4)) != 0);
+    }
+
+    /// <summary>Decode <c>MsgGS2CLSurvivorRecruitNotice</c> (0x33B7): the survivor hire banner state.</summary>
+    public static SurvivorHireBannerNoticeResult ParseSurvivorHireBannerNotice(byte[] body)
+    {
+        const string message = "MsgGS2CLSurvivorRecruitNotice";
+        var fields = Parse(body);
+        return new SurvivorHireBannerNoticeResult(
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "Count", 1))),
+            unchecked((long)GetVarint(fields, LayoutField(message, "NextRecruitTime", 2))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "DailyCount", 3))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "DailyFreeCount", 4))),
+            CheckedUInt32(GetVarint(fields, LayoutField(message, "NextGuaranteeCount", 5))));
     }
 
     /// <summary>

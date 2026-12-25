@@ -1411,4 +1411,67 @@ public class ProtocolTests
         var hub = Protocol.ParseCarportBaseNotice(Protocol.FMsg(1, baseData));
         Assert.Equal(new CarportBaseInfo(2, 4500, true), hub);
     }
+
+    [Fact]
+    public void SurvivorHireRequest_EncodesOnlyTypeForFreePull()
+    {
+        var normal = Assert.Single(new Protocol.FrameReader().Feed(
+            Protocol.BuildSurvivorHireRequest(Protocol.SurvivorHireTypeNormal)));
+        Assert.Equal(Protocol.SurvivorHireRequest, normal.Opcode);
+        var normalFields = Protocol.Parse(normal.Body);
+        Assert.Equal(1UL, Assert.Single(normalFields, field => field.Number == 1).Varint);
+        Assert.DoesNotContain(normalFields, field => field.Number == 2); // IsAll (paid) never sent
+        Assert.DoesNotContain(normalFields, field => field.Number == 3); // RecruitNum (paid) never sent
+        Assert.Equal(Convert.FromHexString("0801"), normal.Body); // verbatim free normal request from capture
+
+        var advanced = Assert.Single(new Protocol.FrameReader().Feed(
+            Protocol.BuildSurvivorHireRequest(Protocol.SurvivorHireTypeAdvanced)));
+        Assert.Equal(Protocol.SurvivorHireRequest, advanced.Opcode);
+        Assert.Equal(Convert.FromHexString("0802"), advanced.Body); // verbatim free advanced request from capture
+
+        Assert.Throws<ArgumentException>(() => Protocol.BuildSurvivorHireRequest(0));
+        Assert.Throws<ArgumentException>(() => Protocol.BuildSurvivorHireRequest(3));
+    }
+
+    [Fact]
+    public void ParseSurvivorHireReply_ReadsTypeAndRewardSet()
+    {
+        // Verbatim body of KMsgGs2ClrecruitReply (Type=1) from the recorded capture.
+        var body = Convert.FromHexString(
+            "08011A280A08080210889E0318010A08080210A8960318010A08080210A7960318010A08080210889E031802");
+        var reply = Protocol.ParseSurvivorHireReply(body);
+        Assert.Equal(1u, reply.HireType);
+        Assert.Equal(0u, reply.RequestedCount);
+        Assert.False(reply.HireAll);
+        Assert.Equal(0, reply.ErrorCode);
+        Assert.Equal(4, reply.Rewards.Count);
+        Assert.Equal((2u, 53000u, 1UL), (reply.Rewards[0].ResType, reply.Rewards[0].SubType, reply.Rewards[0].Value));
+        Assert.Equal((2u, 52008u, 1UL), (reply.Rewards[1].ResType, reply.Rewards[1].SubType, reply.Rewards[1].Value));
+        Assert.Equal((2u, 52007u, 1UL), (reply.Rewards[2].ResType, reply.Rewards[2].SubType, reply.Rewards[2].Value));
+        Assert.Equal((2u, 53000u, 2UL), (reply.Rewards[3].ResType, reply.Rewards[3].SubType, reply.Rewards[3].Value));
+
+        var rejected = Protocol.ParseSurvivorHireReply(Protocol.Concat(
+            Protocol.FVarint(1, Protocol.SurvivorHireTypeAdvanced),
+            Protocol.FVarint(4, 5),
+            Protocol.FVarint(99, 7)));
+        Assert.Equal(2u, rejected.HireType);
+        Assert.Equal(5u, rejected.RequestedCount);
+        Assert.Equal(7, rejected.ErrorCode);
+        Assert.Empty(rejected.Rewards);
+    }
+
+    [Fact]
+    public void SurvivorHireNotices_DecodeFieldsFromCapture()
+    {
+        var normal = Protocol.ParseNormalSurvivorHireNotice(Convert.FromHexString("08A3A5B8D9061001"));
+        Assert.Equal(new NormalSurvivorHireNoticeResult(1798181539L, 1u), normal);
+        var emptyNormal = Protocol.ParseNormalSurvivorHireNotice(Array.Empty<byte>());
+        Assert.Equal(new NormalSurvivorHireNoticeResult(0L, 0u), emptyNormal);
+
+        var advanced = Protocol.ParseAdvancedSurvivorHireNotice(Convert.FromHexString("08FFECC9D9061001180A"));
+        Assert.Equal(new AdvancedSurvivorHireNoticeResult(1798469247L, 1u, 10u, false), advanced);
+
+        var banner = Protocol.ParseSurvivorHireBannerNotice(Convert.FromHexString("10ABE1B3D9062801"));
+        Assert.Equal(new SurvivorHireBannerNoticeResult(0u, 1798107307L, 0u, 0u, 1u), banner);
+    }
 }

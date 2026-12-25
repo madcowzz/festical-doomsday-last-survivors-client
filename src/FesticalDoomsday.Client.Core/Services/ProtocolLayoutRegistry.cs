@@ -328,6 +328,28 @@ public static class ProtocolLayoutRegistry
             {
                 ["ResType"] = 1, ["SubType"] = 2, ["Value"] = 3
             },
+            ["MsgCL2GSRecruitRequest"] = new Dictionary<string, int>
+            {
+                ["Type"] = 1, ["IsAll"] = 2, ["RecruitNum"] = 3
+            },
+            ["MsgGS2CLRecruitReply"] = new Dictionary<string, int>
+            {
+                ["Type"] = 1, ["IsAll"] = 2, ["Set"] = 3, ["RecruitNum"] = 4, ["ErrorCode"] = 99
+            },
+            ["MsgGS2CLNormalRecruitNotice"] = new Dictionary<string, int>
+            {
+                ["NextRecruitTime"] = 1, ["Count"] = 2
+            },
+            ["MsgGS2CLAdvancedRecruitNotice"] = new Dictionary<string, int>
+            {
+                ["NextRecruitTime"] = 1, ["AccumulativeRecruitCout"] = 2,
+                ["TriggerRecruitCount"] = 3, ["IsChessboardFlag"] = 4
+            },
+            ["MsgGS2CLSurvivorRecruitNotice"] = new Dictionary<string, int>
+            {
+                ["Count"] = 1, ["NextRecruitTime"] = 2, ["DailyCount"] = 3,
+                ["DailyFreeCount"] = 4, ["NextGuaranteeCount"] = 5
+            },
             ["MsgCL2GSTroopEquipFarmQueryRequest"] = new Dictionary<string, int>
             {
                 ["TargetPlayerId"] = 1, ["TargetKingdomId"] = 2
