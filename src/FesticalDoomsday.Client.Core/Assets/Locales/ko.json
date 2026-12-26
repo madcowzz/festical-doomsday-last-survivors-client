@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "서버에서 {0}을(를) 받았습니다.",
     "TextIgnoredMalformedBackendEvent": "잘못된 백엔드 이벤트를 무시했습니다: {0}",
     "TextAllianceAutoHelpRequest": "연합 자동 도움 요청을 보냈습니다.",
+    "TextAllianceAssistRequestReceived": "연합에서 지원 요청을 받았습니다.",
     "TextServerConfirmedAllianceAuto": "서버가 연합 자동 도움을 확인했습니다.",
     "TextGameServerRejectedHelp": "게임 서버가 도움 요청을 거부했습니다(오류 {0}).",
     "TextAllianceAutoHelpStopped": "오류로 인해 연합 자동 도움이 중지되었습니다.",

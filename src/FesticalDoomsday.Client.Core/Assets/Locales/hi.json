@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "सर्वर से {0} प्राप्त।",
     "TextIgnoredMalformedBackendEvent": "विकृत बैकएंड घटना अनदेखी: {0}",
     "TextAllianceAutoHelpRequest": "एलायंस Auto Help अनुरोध भेजा गया।",
+    "TextAllianceAssistRequestReceived": "गठबंधन से सहायता अनुरोध प्राप्त हुआ।",
     "TextServerConfirmedAllianceAuto": "सर्वर ने एलायंस Auto Help की पुष्टि की।",
     "TextGameServerRejectedHelp": "गेम सर्वर ने मदद अनुरोध अस्वीकार किया (त्रुटि {0})।",
     "TextAllianceAutoHelpStopped": "त्रुटि के बाद एलायंस Auto Help रुका।",

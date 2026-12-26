@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "Sunucudan {0} alındı.",
     "TextIgnoredMalformedBackendEvent": "Bozuk bir arka uç olayı yok sayıldı: {0}",
     "TextAllianceAutoHelpRequest": "İttifak Otomatik Yardım isteği gönderildi.",
+    "TextAllianceAssistRequestReceived": "İttifaktan yardım isteği alındı.",
     "TextServerConfirmedAllianceAuto": "Sunucu İttifak Otomatik Yardımı'nı onayladı.",
     "TextGameServerRejectedHelp": "Oyun sunucusu yardım isteğini reddetti (hata {0}).",
     "TextAllianceAutoHelpStopped": "İttifak Otomatik Yardımı bir hatadan sonra durduruldu.",

@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "サーバーからの受信: {0}",
     "TextIgnoredMalformedBackendEvent": "不正なバックエンドイベントを無視しました: {0}",
     "TextAllianceAutoHelpRequest": "同盟自動ヘルプのリクエストを送信しました。",
+    "TextAllianceAssistRequestReceived": "同盟から支援リクエストを受信しました。",
     "TextServerConfirmedAllianceAuto": "サーバーが同盟自動ヘルプを確認しました。",
     "TextGameServerRejectedHelp": "ゲームサーバーがヘルプリクエストを拒否しました (エラー {0})。",
     "TextAllianceAutoHelpStopped": "エラーのため同盟自動ヘルプを停止しました。",

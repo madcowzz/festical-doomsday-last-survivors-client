@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "Получено {0} от сервера.",
     "TextIgnoredMalformedBackendEvent": "Проигнорировано некорректное событие бэкенда: {0}",
     "TextAllianceAutoHelpRequest": "Запрос авто-помощи альянсу отправлен.",
+    "TextAllianceAssistRequestReceived": "Получен запрос на помощь от альянса.",
     "TextServerConfirmedAllianceAuto": "Сервер подтвердил авто-помощь альянсу.",
     "TextGameServerRejectedHelp": "Игровой сервер отклонил запрос помощи (ошибка {0}).",
     "TextAllianceAutoHelpStopped": "Авто-помощь альянсу остановлена после ошибки.",

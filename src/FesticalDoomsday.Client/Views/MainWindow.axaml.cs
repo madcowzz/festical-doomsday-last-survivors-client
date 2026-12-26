@@ -3486,6 +3486,11 @@ public partial class MainWindow : Window
 
                     AddLog(prefix + (GetString(message, "message") ?? "Backend error"), "error");
                     break;
+                case "alliance_assist_request":
+                    // The backend coalesces the frequent assist push notices
+                    // into one friendly line per window.
+                    AddLog(prefix + Localizer.Instance["TextAllianceAssistRequestReceived"]);
+                    return;
                 case "notice":
                     // The backend marks per-message notices as Debug; without
                     // that the console repeated them as info lines during a

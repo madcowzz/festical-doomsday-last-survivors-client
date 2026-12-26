@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "Menerima {0} dari server.",
     "TextIgnoredMalformedBackendEvent": "Mengabaikan peristiwa backend rusak: {0}",
     "TextAllianceAutoHelpRequest": "Permintaan Auto Help aliansi dikirim.",
+    "TextAllianceAssistRequestReceived": "Menerima permintaan bantuan dari aliansi.",
     "TextServerConfirmedAllianceAuto": "Server mengonfirmasi Auto Help aliansi.",
     "TextGameServerRejectedHelp": "Server game menolak permintaan bantuan (galat {0}).",
     "TextAllianceAutoHelpStopped": "Auto Help aliansi berhenti setelah galat.",

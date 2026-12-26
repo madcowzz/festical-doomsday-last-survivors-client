@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "استُلم {0} من الخادم.",
     "TextIgnoredMalformedBackendEvent": "تم تجاهل حدث مشوه من الخلفية: {0}",
     "TextAllianceAutoHelpRequest": "أُرسل طلب المساعدة التلقائية للتحالف.",
+    "TextAllianceAssistRequestReceived": "تم استلام طلب مساعدة من التحالف.",
     "TextServerConfirmedAllianceAuto": "أكّد الخادم المساعدة التلقائية للتحالف.",
     "TextGameServerRejectedHelp": "رفض خادم اللعبة طلب المساعدة (الخطأ {0}).",
     "TextAllianceAutoHelpStopped": "توقفت المساعدة التلقائية للتحالف بعد حدوث خطأ.",

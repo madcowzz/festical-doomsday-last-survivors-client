@@ -117,6 +117,7 @@ public sealed class GuildAssistListReply
 {
     public int PendingCount { get; init; }
     public int DetailsCount { get; init; }
+    public ulong DayContribution { get; init; }
     public ulong ErrorCode { get; init; }
     public IReadOnlyList<GuildAssistDetailRecord> Details { get; init; } =
         Array.Empty<GuildAssistDetailRecord>();
@@ -899,6 +900,7 @@ public static class Protocol
     public const ushort GuildAssistUpdateNotice = 0x28DF;
     public const ushort GuildAssistHelpOtherRequest = 0x28E2;
     public const ushort GuildAssistHelpOtherReply = 0x28E3;
+    public const ushort GuildAssistDayContributionNotice = 0x28E4;
 
     /// <summary>Alliance gifts: the server pushes the pending list, the client claims per gift or per type.</summary>
     public const ushort GuildGiftDataNotice = 0x2981;
@@ -2676,6 +2678,8 @@ public static class Protocol
             PendingCount = details.Count(detail => detail.NeedsHelp),
             DetailsCount = details.Count,
             Details = details,
+            DayContribution = GetVarint(fields,
+                LayoutField("MsgGS2CLGuildAssistListReply", "DayContribution", 2)),
             ErrorCode = errorCode is { IsVarint: true } ? errorCode.Varint : 0
         };
     }
@@ -2752,6 +2756,17 @@ public static class Protocol
             Contribution = GetVarint(fields, LayoutField("MsgGS2CLGuildAssistHelpOtherReply", "Contribution", 2)),
             ErrorCode = errorCode is { IsVarint: true } ? errorCode.Varint : 0
         };
+    }
+
+    /// <summary>
+    /// Decode the alliance-assist day contribution notice: field 1 is the
+    /// running contribution total the server credits for today's assists.
+    /// </summary>
+    public static ulong ParseGuildAssistDayContributionNotice(byte[] body)
+    {
+        var fields = Parse(body);
+        return GetVarint(fields,
+            LayoutField("MsgGS2CLGuildAssistDayContributionNotice", "Contribution", 1));
     }
 
     // --------------------- alliance gifts & reward collection ------------------

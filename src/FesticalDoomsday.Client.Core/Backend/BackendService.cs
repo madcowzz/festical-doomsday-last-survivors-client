@@ -219,6 +219,12 @@ public sealed class BackendService : IDisposable
     private const double AllianceHelpFastMinDelay = 0.1;
     private const double AllianceHelpFastMaxDelay = 0.5;
     private const double GuildRefreshInterval = 20.0;
+    /// <summary>
+    /// One "assist request received" line per this many seconds per account:
+    /// the server pushes an UpdateNotice for every request, so a busy alliance
+    /// would otherwise flood the console.
+    /// </summary>
+    private const double AssistRequestNoticeInterval = 10.0;
 
     private static readonly Dictionary<(string Host, int Port), int> KnownGameServerPortOffsets = new()
     {
@@ -1694,6 +1700,7 @@ public sealed class BackendService : IDisposable
         private double _lastListRequest;
         private double _lastHelpRequest;
         private double _lastGuildRequest;
+        private double _lastAssistRequestNoticeAt;
         private double _helpRetryAt;
         private int _helpRetryCount;
         private readonly object _guildLock = new();
@@ -2242,6 +2249,8 @@ public sealed class BackendService : IDisposable
         /// </summary>
         private ulong _ticketSeq;
         private ulong _totalHelps;
+        /// <summary>Alliance-assist contribution the server reported for today (0 = not reported yet).</summary>
+        private ulong _dayContribution;
 
         private enum BountyPhase
         {
@@ -13922,11 +13931,13 @@ public sealed class BackendService : IDisposable
         {
             bool settingOn;
             ulong totalHelps;
+            ulong dayContribution;
             string currentMode;
             lock (_helpLock)
             {
                 settingOn = _helpMode != AllianceHelpModeDisabled;
                 totalHelps = _totalHelps;
+                dayContribution = _dayContribution;
                 currentMode = _helpMode;
             }
 
@@ -14215,10 +14226,50 @@ public sealed class BackendService : IDisposable
             StartAllianceHelpOnSession();
         }
 
+        /// <summary>
+        /// Tells the interface an ally asked for help, at most once per
+        /// <see cref="AssistRequestNoticeInterval"/> per account. The server pushes
+        /// one UpdateNotice per request, so reacting to every push is right but
+        /// logging every one of them buries the console.
+        /// </summary>
+        private void AnnounceAllianceAssistRequest()
+        {
+            if (!AppLog.Allows("info"))
+                return;
+
+            lock (_helpLock)
+            {
+                var now = Monotonic.Now;
+                if (now - _lastAssistRequestNoticeAt < AssistRequestNoticeInterval)
+                    return;
+                _lastAssistRequestNoticeAt = now;
+            }
+
+            _emit("alliance_assist_request", Id, new JsonObject());
+        }
+
         private void HandleAllianceAssistFrame(ushort opcode, byte[] body)
         {
             if (!IsHelpEnabled())
                 return;
+
+            if (opcode == Protocol.GuildAssistDayContributionNotice)
+            {
+                ulong contribution;
+                try
+                {
+                    contribution = Protocol.ParseGuildAssistDayContributionNotice(body);
+                }
+                catch (ProtocolError exception)
+                {
+                    Log($"Could not decode the Alliance assist day contribution: {exception.Message}", "warn");
+                    return;
+                }
+
+                lock (_helpLock)
+                    _dayContribution = contribution;
+                return;
+            }
 
             if (opcode == Protocol.GuildAssistHelpOtherReply)
             {
@@ -14244,12 +14295,26 @@ public sealed class BackendService : IDisposable
                 else
                 {
                     ResetHelpRetry();
-                    lock (_helpLock)
+                    if (assistCount > 0)
                     {
-                        _totalHelps += assistCount;
-                    }
+                        ulong contribution;
+                        ulong totalHelps;
+                        lock (_helpLock)
+                        {
+                            _totalHelps += assistCount;
+                            if (result.Contribution > 0)
+                                _dayContribution = result.Contribution;
+                            contribution = result.Contribution > 0 ? result.Contribution : _dayContribution;
+                            totalHelps = _totalHelps;
+                        }
 
-                    if (assistCount == 0)
+                        EmitHelpState("help_confirmed", true, (int)assistCount);
+                        Log(contribution > 0
+                            ? $"Game server accepted Alliance Auto Help for {totalHelps} assist(s) " +
+                              $"(daily contribution {contribution})."
+                            : $"Game server accepted Alliance Auto Help for {totalHelps} assist(s).");
+                    }
+                    else
                     {
                         // The server answered, but nothing was helped this cycle
                         // (the same records were already helped a moment ago).
@@ -14258,12 +14323,6 @@ public sealed class BackendService : IDisposable
                         EmitHelpState("waiting", true, 0);
                         Log("Alliance Auto Help reply carried 0 assist(s) " +
                             $"(contribution {result.Contribution}); nothing was helped this cycle.", "debug");
-                    }
-                    else
-                    {
-                        EmitHelpState("help_confirmed", true, (int)assistCount);
-                        Log($"Game server accepted Alliance Auto Help for {assistCount} assist(s) " +
-                            $"(contribution {result.Contribution}).");
                     }
                     RequestAllianceAssistList();
                 }
@@ -14311,6 +14370,12 @@ public sealed class BackendService : IDisposable
                     return;
                 }
 
+                if (result.DayContribution > 0)
+                {
+                    lock (_helpLock)
+                        _dayContribution = result.DayContribution;
+                }
+
                 var pendingCount = result.PendingCount;
                 // One line per record on every list refresh: with a few accounts
                 // each refreshing every couple of seconds this was most of the
@@ -14321,9 +14386,10 @@ public sealed class BackendService : IDisposable
                     $"{pendingCount} eligible request record(s).");
                 if (pendingCount <= 0)
                 {
+                    // Nothing to help: the list is re-read on every update
+                    // notice, so any line here would repeat for nothing. Only
+                    // an actual help request is worth a message.
                     EmitHelpState("no_pending", true);
-                    if (result.DetailsCount == 0)
-                        Log("The game returned no active assistance request records.");
                     return;
                 }
 
@@ -15982,13 +16048,17 @@ public sealed class BackendService : IDisposable
             }
 
             if (opcode is Protocol.GuildAssistUpdateNotice or Protocol.GuildAssistListReply
-                or Protocol.GuildAssistHelpOtherReply)
+                or Protocol.GuildAssistHelpOtherReply or Protocol.GuildAssistDayContributionNotice)
             {
                 HandleAllianceAssistFrame(opcode, body);
-                // Every guild member's help broadcasts an AssistUpdateNotice to
-                // this account. As an info line that was ~60% of the console
-                // during a help cycle, so it is a Debug-only notice now.
-                if (AppLog.Allows("debug"))
+                if (opcode == Protocol.GuildAssistUpdateNotice)
+                {
+                    // One friendly line per window: the update notice is a push
+                    // the server sends for every single alliance request.
+                    AnnounceAllianceAssistRequest();
+                }
+
+                if (opcode != Protocol.GuildAssistDayContributionNotice && AppLog.Allows("debug"))
                     _emit("notice", Id, new JsonObject
                     {
                         ["name"] = Protocol.Name(opcode),
@@ -16462,6 +16532,8 @@ public sealed class BackendService : IDisposable
                 _lastHelpRequest = 0.0;
                 _helpRetryAt = 0.0;
                 _helpRetryCount = 0;
+                _lastAssistRequestNoticeAt = 0.0;
+                _dayContribution = 0;
             }
 
             DrainGuildReplies();

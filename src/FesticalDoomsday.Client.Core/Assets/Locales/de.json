@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "{0} vom Server erhalten.",
     "TextIgnoredMalformedBackendEvent": "Fehlerhaftes Backend-Ereignis ignoriert: {0}",
     "TextAllianceAutoHelpRequest": "Allianz-Auto-Help-Anfrage gesendet.",
+    "TextAllianceAssistRequestReceived": "Hilfeanfrage aus dem Bündnis erhalten.",
     "TextServerConfirmedAllianceAuto": "Server hat Allianz-Auto-Help bestätigt.",
     "TextGameServerRejectedHelp": "Der Spielserver hat die Hilfeanfrage abgelehnt (Fehler {0}).",
     "TextAllianceAutoHelpStopped": "Allianz-Auto-Help nach einem Fehler gestoppt.",

@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "ได้รับ {0} จากเซิร์ฟเวอร์",
     "TextIgnoredMalformedBackendEvent": "ข้ามเหตุการณ์แบ็กเอนด์ที่รูปแบบไม่ถูกต้อง: {0}",
     "TextAllianceAutoHelpRequest": "ส่งคำขอช่วยเหลือพันธมิตรอัตโนมัติแล้ว",
+    "TextAllianceAssistRequestReceived": "ได้รับคำขอความช่วยเหลือจากพันธมิตร",
     "TextServerConfirmedAllianceAuto": "เซิร์ฟเวอร์ยืนยันการช่วยเหลือพันธมิตรอัตโนมัติแล้ว",
     "TextGameServerRejectedHelp": "เซิร์ฟเวอร์เกมปฏิเสธคำขอช่วยเหลือ (ข้อผิดพลาด {0})",
     "TextAllianceAutoHelpStopped": "ช่วยเหลือพันธมิตรอัตโนมัติหยุดทำงานหลังเกิดข้อผิดพลาด",

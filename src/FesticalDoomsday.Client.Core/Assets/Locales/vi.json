@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "Đã nhận {0} từ server.",
     "TextIgnoredMalformedBackendEvent": "Đã bỏ qua một sự kiện backend sai định dạng: {0}",
     "TextAllianceAutoHelpRequest": "Đã gửi yêu cầu Tự động giúp liên minh.",
+    "TextAllianceAssistRequestReceived": "Đã nhận yêu cầu hỗ trợ từ liên minh.",
     "TextServerConfirmedAllianceAuto": "Server đã xác nhận Tự động giúp liên minh.",
     "TextGameServerRejectedHelp": "Server game từ chối yêu cầu trợ giúp (lỗi {0}).",
     "TextAllianceAutoHelpStopped": "Tự động giúp liên minh đã dừng do lỗi.",

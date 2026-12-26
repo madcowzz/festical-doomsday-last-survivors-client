@@ -819,6 +819,35 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void ParseGuildAssistDayContributionNotice_ReadsRunningTotal()
+    {
+        Assert.Equal(200UL, Protocol.ParseGuildAssistDayContributionNotice(
+            Protocol.FVarint(1, 200)));
+        Assert.Equal(0UL, Protocol.ParseGuildAssistDayContributionNotice(
+            Array.Empty<byte>()));
+    }
+
+    [Fact]
+    public void ParseGuildAssistListReply_ReadsDayContributionAndDetails()
+    {
+        var detail = Protocol.Concat(
+            Protocol.FVarint(1, 1524864791),
+            Protocol.FBytes(2, Protocol.FVarint(1, 3)),
+            Protocol.FVarint(5, 30));
+
+        var reply = Protocol.ParseGuildAssistListReply(Protocol.Concat(
+            Protocol.FBytes(1, detail),
+            Protocol.FVarint(2, 300)));
+
+        var record = Assert.Single(reply.Details);
+        Assert.Equal(1524864791UL, record.PlayerId);
+        Assert.Equal(3UL, record.AssistType);
+        Assert.Equal(30UL, record.MaxTimes);
+        Assert.Equal(300UL, reply.DayContribution);
+        Assert.Equal(1, reply.PendingCount);
+    }
+
+    [Fact]
     public void AllianceTechCatalog_AvailableChancesRefillAndClamp()
     {
         var info = new GuildTechDonateInfoData(0, 28, 1_000_000);

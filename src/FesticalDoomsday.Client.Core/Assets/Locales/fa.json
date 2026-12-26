@@ -592,6 +592,7 @@
     "TextReceivedFromServer": "دریافت {0} از سرور.",
     "TextIgnoredMalformedBackendEvent": "یک رویداد نامعتبر از بک‌اند نادیده گرفته شد: {0}",
     "TextAllianceAutoHelpRequest": "درخواست کمک خودکار اتحاد ارسال شد.",
+    "TextAllianceAssistRequestReceived": "درخواست کمک از اتحاد دریافت شد.",
     "TextServerConfirmedAllianceAuto": "سرور کمک خودکار اتحاد را تأیید کرد.",
     "TextGameServerRejectedHelp": "سرور بازی درخواست کمک را نپذیرفت (خطای {0}).",
     "TextAllianceAutoHelpStopped": "کمک خودکار اتحاد پس از خطا متوقف شد.",

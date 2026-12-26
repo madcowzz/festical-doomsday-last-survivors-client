@@ -589,6 +589,7 @@
     "TextReceivedFromServer": "从服务器收到 {0}。",
     "TextIgnoredMalformedBackendEvent": "已忽略格式错误的后端事件：{0}",
     "TextAllianceAutoHelpRequest": "联盟 Auto Help 请求已发送。",
+    "TextAllianceAssistRequestReceived": "收到联盟的协助请求。",
     "TextServerConfirmedAllianceAuto": "服务器已确认联盟 Auto Help。",
     "TextGameServerRejectedHelp": "游戏服务器拒绝了帮助请求（错误 {0}）。",
     "TextAllianceAutoHelpStopped": "出错后联盟 Auto Help 已停止。",

@@ -2507,6 +2507,11 @@ public partial class MainWindow : Window
                 case "log":
                     AddLog(prefix + (ReadString(message, "message") ?? string.Empty), ReadString(message, "level") ?? "info");
                     return; // a log line changes nothing on the cards
+                case "alliance_assist_request":
+                    // The backend coalesces the frequent assist push notices
+                    // into one friendly line per window.
+                    AddLog(prefix + Localizer.Instance["TextAllianceAssistRequestReceived"]);
+                    return;
                 case "notice":
                     // The backend marks per-message notices as Debug; without
                     // that the console repeated them as info lines during a
