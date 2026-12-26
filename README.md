@@ -8,7 +8,7 @@ One window for all your accounts: connect them together, run alliance actions, a
 
 ## What's new in 4.6.1
 
-- **Duplicate-login reconnect restored** — the Account Settings dialog and Auto Reconnect commands send `duplicate_login_minutes` again, so the *On duplicate login, reconnect after (minutes)* setting persists and applies.
+- **Duplicate-login reconnect delay** — after a duplicate-login kickout (`0x27A5`) the account waits the configured *reconnect after (minutes)* (0 = stay offline) before Auto Connect brings it back, so another device can use the session; set per account in Account Settings or via the bulk Auto Reconnect commands and persisted as `auto_reconnect_duplicate_login_minutes`.
 - **Daily free survivor hire** — full request/reply and banner notices (`0x2909`–`0x290C`, `0x33B7`), a fleet-wide **Auto Survivor Hire** switch, a 30-minute scheduler on connected accounts, and a survivor-hire section in the account statistics window.
 - **Console crash fixed** — the log-flood `Invalid Arrange rectangle` crash is gone (non-virtualized console list, smaller flush batches, deferred scroll, dispatcher exception handler, capped crash log).
 - **Alliance Auto Help** — each account owns and persists its own help mode (`alliance_help_mode`), restored at every connect; daily assist contribution is decoded and logged cumulatively.

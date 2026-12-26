@@ -6,10 +6,15 @@ which brought the daily free survivor hire, the console crash fix and the
 
 ## Auto Reconnect
 
-- **Duplicate-login reconnect minutes restored**: the Account Settings dialog
-  and the bulk Auto Reconnect command send `duplicate_login_minutes` again and
-  copy it onto the session, so the *On duplicate login, reconnect after
-  (minutes)* setting is persisted and applied.
+- **Duplicate-login reconnect delay**: when the game server kicks an account
+  with a duplicate-login notice (`0x27A5`), the client no longer reconnects
+  immediately. The account waits the configured number of minutes before Auto
+  Connect brings it back, leaving the session free for another device. The
+  value (0 = stay offline) is per account: set it from Account Settings or the
+  bulk Auto Reconnect commands, persisted in the account JSON as
+  `auto_reconnect_duplicate_login_minutes` and sent to the session as
+  `duplicate_login_minutes`. A manual connect/disconnect, turning Auto
+  Reconnect off, or closing the client cancels the pending reconnect.
 
 ## Daily free survivor hire
 
