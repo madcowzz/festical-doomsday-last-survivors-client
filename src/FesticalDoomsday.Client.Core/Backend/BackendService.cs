@@ -2164,7 +2164,6 @@ public sealed class BackendService : IDisposable
         private readonly Dictionary<uint, DateTime> _farmMapSearchLastRequestUtc = new();
         private const string FarmMapSearchRequested = "Requested";
         private const string FarmMapSearchReplied = "Replied";
-        private const string FarmMapSearchInMarch = "InMarch";
         // Requested: search sent, Replied: target ready, InMarch: target was dispatched. One pending entry per resource prevents duplicate searches until arrival.
         private sealed record FarmMapSearchPending(uint Resource, uint Level, int SlotIndex, string Phase, ulong EntityId, long X, long Y, DateTime RequestedAtUtc);
         private readonly Dictionary<uint, FarmMapSearchPending> _farmMapSearchPending = new();
@@ -10897,75 +10896,6 @@ public sealed class BackendService : IDisposable
                     return;
                 }
 
-                target = null;
-                if (_farmMapSearchPending.TryGetValue(slot.Resource, out var pendingSearch) &&
-                    pendingSearch.Phase == FarmMapSearchReplied &&
-                    pendingSearch.SlotIndex == slot.Index)
-                {
-                    target = new WorldEntity
-                    {
-                        Kind = Protocol.CollectEntityKind,
-                        EntityId = pendingSearch.EntityId,
-                        X = pendingSearch.X,
-                        Y = pendingSearch.Y,
-                        HasPosition = true,
-                        ResourceConfigId = pendingSearch.Level == 0
-                            ? null
-                            : FarmCatalog.Node(slot.Resource, pendingSearch.Level)?.ConfigId,
-                        ResourceLevel = pendingSearch.Level == 0 ? null : pendingSearch.Level,
-                        IsOccupied = false,
-                        HasOccupancyState = false
-                    };
-                }
-            }
-
-            if (target is null)
-            {
-                var now = DateTime.UtcNow;
-                var sendMapSearch = false;
-                var requestedLevel = slot.NodeLevel;
-                lock (_farmLock)
-                {
-                    if (_farmMapSearchPending.TryGetValue(slot.Resource, out var pending))
-                    {
-                        if (pending.Phase == FarmMapSearchRequested)
-                        {
-                            requestedLevel = pending.Level;
-                            if (now - pending.RequestedAtUtc >= TimeSpan.FromSeconds(30))
-                            {
-                                _farmMapSearchPending[slot.Resource] = pending with { RequestedAtUtc = now };
-                                sendMapSearch = true;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        _farmMapSearchPending[slot.Resource] = new FarmMapSearchPending(
-                            slot.Resource, slot.NodeLevel, slot.Index,
-                            FarmMapSearchRequested, 0, 0, 0, now);
-                        requestedLevel = slot.NodeLevel;
-                        sendMapSearch = true;
-                    }
-                }
-
-                if (sendMapSearch)
-                {
-                    game.Send(Protocol.BuildMapSearchRequest(slot.Resource, requestedLevel, castleX, castleY));
-                    Log($"MapSearch request sent: slot={slot.Index + 1} type={slot.Resource} level={requestedLevel} position=({castleX},{castleY}).", "debug");
-                    EmitAutoFarmStatus("searching", slot,
-                        detail: $"Waiting for a resource MapSearch reply before dispatching type {slot.Resource}.");
-                }
-                else
-                {
-                    EmitAutoFarmStatus("search_pending", slot,
-                        detail: $"A resource search for type {slot.Resource} is already pending or a result is in march.");
-                }
-
-                if (now - _farmLastNoNodeNoticeUtc >= TimeSpan.FromMinutes(1))
-                {
-                    _farmLastNoNodeNoticeUtc = DateTime.UtcNow;
-                }
-                return;
             }
 
             lock (_farmLock)
@@ -11037,8 +10967,99 @@ public sealed class BackendService : IDisposable
                     ownedVehicles = _troops.FirstOrDefault(troop => troop.Id == slot.VehicleId)?.Count ?? 0;
             }
 
+            // Without the roster heroes the search would answer for nothing:
+            // wait for the roster instead of burning a MapSearch every tick.
+            if (hero1 is null || (slot.Hero2 != 0 && hero2 is null))
+            {
+                if (ShouldReportFarmIssue(slot.Index))
+                    EmitAutoFarmStatus("error", slot,
+                        detail: "The selected hero is not available in the current roster.");
+                return;
+            }
+
             var troopCount = slot.TroopCountForDispatch;
             var troopLoad = FarmCatalog.LoadOf(slot.TroopId);
+
+            // The MapSearch result is a one-shot: it is only valid for the
+            // createMarch attempt it was searched for, right now. A node kept
+            // from an earlier attempt (after a hero waited for its march to
+            // come home, or after a rejection) may already belong to another
+            // player. Consumed here under the lock: anything that returns
+            // before the dispatch drops it, so the next attempt searches again.
+            target = null;
+            lock (_farmLock)
+            {
+                if (_farmMapSearchPending.TryGetValue(slot.Resource, out var pendingSearch) &&
+                    pendingSearch.Phase == FarmMapSearchReplied &&
+                    pendingSearch.SlotIndex == slot.Index)
+                {
+                    _farmMapSearchPending.Remove(slot.Resource);
+                    target = new WorldEntity
+                    {
+                        Kind = Protocol.CollectEntityKind,
+                        EntityId = pendingSearch.EntityId,
+                        X = pendingSearch.X,
+                        Y = pendingSearch.Y,
+                        HasPosition = true,
+                        ResourceConfigId = pendingSearch.Level == 0
+                            ? null
+                            : FarmCatalog.Node(slot.Resource, pendingSearch.Level)?.ConfigId,
+                        ResourceLevel = pendingSearch.Level == 0 ? null : pendingSearch.Level,
+                        IsOccupied = false,
+                        HasOccupancyState = false
+                    };
+                }
+            }
+
+            if (target is null)
+            {
+                var now = DateTime.UtcNow;
+                var sendMapSearch = false;
+                var requestedLevel = slot.NodeLevel;
+                lock (_farmLock)
+                {
+                    if (_farmMapSearchPending.TryGetValue(slot.Resource, out var pending) &&
+                        pending.Phase == FarmMapSearchRequested)
+                    {
+                        requestedLevel = pending.Level;
+                        if (now - pending.RequestedAtUtc >= TimeSpan.FromSeconds(30))
+                        {
+                            _farmMapSearchPending[slot.Resource] = pending with { RequestedAtUtc = now };
+                            sendMapSearch = true;
+                        }
+                    }
+                    else
+                    {
+                        // No search in flight for this slot: a result left over
+                        // for another slot is never reused — this slot runs its
+                        // own fresh search right before its createMarch attempt.
+                        _farmMapSearchPending[slot.Resource] = new FarmMapSearchPending(
+                            slot.Resource, slot.NodeLevel, slot.Index,
+                            FarmMapSearchRequested, 0, 0, 0, now);
+                        requestedLevel = slot.NodeLevel;
+                        sendMapSearch = true;
+                    }
+                }
+
+                if (sendMapSearch)
+                {
+                    game.Send(Protocol.BuildMapSearchRequest(slot.Resource, requestedLevel, castleX, castleY));
+                    Log($"MapSearch request sent: slot={slot.Index + 1} type={slot.Resource} level={requestedLevel} position=({castleX},{castleY}).", "debug");
+                    EmitAutoFarmStatus("searching", slot,
+                        detail: $"Waiting for a resource MapSearch reply before dispatching type {slot.Resource}.");
+                }
+                else
+                {
+                    EmitAutoFarmStatus("search_pending", slot,
+                        detail: $"A resource search for type {slot.Resource} is already pending.");
+                }
+
+                if (now - _farmLastNoNodeNoticeUtc >= TimeSpan.FromMinutes(1))
+                {
+                    _farmLastNoNodeNoticeUtc = DateTime.UtcNow;
+                }
+                return;
+            }
 
             if (target.RemainingResource is { } remainingResource)
             {
@@ -11306,11 +11327,6 @@ public sealed class BackendService : IDisposable
                         _farmTargets.NoteDispatchAccepted(slot.Index);
                         _farmLastIssueUtc.Remove(slot.Index);
                         _farmHumanSimDispatchAt.Remove(slot.Index);
-                        if (_farmMapSearchPending.TryGetValue(slot.Resource, out var pending) &&
-                            pending.EntityId == target.EntityId)
-                        {
-                            _farmMapSearchPending[slot.Resource] = pending with { Phase = FarmMapSearchInMarch };
-                        }
                         farmTarget.MarchIndex = reply.MarchIndex;
                         farmTarget.MarchEntityId = reply.MarchEntityId;
                         if (reply.MarchIndex != 0)
@@ -15365,8 +15381,7 @@ public sealed class BackendService : IDisposable
                             }
                             lock (_farmLock)
                             {
-                                if (_farmMapSearchPending.TryGetValue(resourceType, out var pending) &&
-                                    pending.Phase != FarmMapSearchInMarch)
+                                if (_farmMapSearchPending.TryGetValue(resourceType, out var pending))
                                 {
                                     _farmMapSearchPending[resourceType] = new FarmMapSearchPending(
                                         resourceType,

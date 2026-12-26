@@ -2901,7 +2901,6 @@ public partial class MainWindow : Window
                     var farmMessage = farmStatus switch
                     {
                         "started" => Localizer.Instance["AutoFarmRunning"],
-                        "waiting_map" when !string.IsNullOrEmpty(statusDetail) => statusDetail,
                         "waiting_map" => Localizer.Instance["AutoFarmWaitingMap"],
                         "stopped" when farmWasRunning => Localizer.Instance["AutoFarmStopped"],
                         "stopped" => string.Empty,
