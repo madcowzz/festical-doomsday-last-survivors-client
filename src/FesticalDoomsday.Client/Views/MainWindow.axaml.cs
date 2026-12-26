@@ -2578,7 +2578,8 @@ public partial class MainWindow : Window
                     else
                     {
                         failed++;
-                        AddLog(Localizer.Instance.Format("TextAllianceFailed", account.Name, actionLabel, result.Error),
+                        AddLog(Localizer.Instance.Format("TextAllianceFailed", account.Name, actionLabel,
+                                result.Error ?? string.Empty),
                             "error");
                     }
                 }
@@ -3492,7 +3493,8 @@ public partial class MainWindow : Window
                     // The backend marks per-message notices as Debug; without
                     // that the console repeated them as info lines during a
                     // guild help storm.
-                    AddLog(prefix + Localizer.Instance.Format("TextReceivedFromServer", GetString(message, "name")),
+                    AddLog(prefix + Localizer.Instance.Format("TextReceivedFromServer",
+                            GetString(message, "name") ?? string.Empty),
                         GetString(message, "level") ?? "info");
                     return;
             }
@@ -3632,7 +3634,8 @@ public partial class MainWindow : Window
                 AddLog(prefix + Localizer.Instance.Format("TextServerConfirmedAllianceAuto"), "success");
                 break;
             case "help_rejected":
-                AddLog(prefix + Localizer.Instance.Format("TextGameServerRejectedHelp", GetString(message, "error_code")), "warn");
+                AddLog(prefix + Localizer.Instance.Format("TextGameServerRejectedHelp",
+                    GetString(message, "error_code") ?? string.Empty), "warn");
                 break;
             case "error":
                 AddLog(prefix + Localizer.Instance.Format("TextAllianceAutoHelpStopped"), "error");
