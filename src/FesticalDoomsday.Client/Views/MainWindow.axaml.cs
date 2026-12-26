@@ -662,6 +662,7 @@ public partial class MainWindow : Window
         account.AutoReconnectEnabled = result.AutoReconnect;
         account.AutoReconnectTimeoutSeconds = result.AutoReconnectTimeoutSeconds;
         account.AutoReconnectRetries = result.AutoReconnectRetries;
+        account.DuplicateLoginReconnectMinutes = result.DuplicateLoginReconnectMinutes;
         if (account.IsConnected || account.IsConnecting)
         {
             TrySendToBackend(account, new
@@ -670,7 +671,8 @@ public partial class MainWindow : Window
                 account = account.CapturePath,
                 enabled = result.AutoReconnect,
                 timeout_seconds = result.AutoReconnectTimeoutSeconds,
-                retries = result.AutoReconnectRetries
+                retries = result.AutoReconnectRetries,
+                duplicate_login_minutes = result.DuplicateLoginReconnectMinutes
             });
         }
 
@@ -2133,7 +2135,8 @@ public partial class MainWindow : Window
                     account = account.CapturePath,
                     enabled,
                     timeout_seconds = account.AutoReconnectTimeoutSeconds,
-                    retries = account.AutoReconnectRetries
+                    retries = account.AutoReconnectRetries,
+                    duplicate_login_minutes = account.DuplicateLoginReconnectMinutes
                 });
             }
         }
