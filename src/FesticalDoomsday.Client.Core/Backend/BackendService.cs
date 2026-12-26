@@ -410,6 +410,7 @@ public sealed class BackendService : IDisposable
         }
 
         ShutdownAll();
+        JsonLog.Shutdown();
         _commands.Dispose();
     }
 
@@ -2517,6 +2518,11 @@ public sealed class BackendService : IDisposable
             if (!AppLog.Allows(level))
                 return;
             _emit("log", Id, new JsonObject { ["level"] = level, ["message"] = message });
+            JsonLog.Write(JsonLog.Log, Id, "log", new JsonObject
+            {
+                ["level"] = level,
+                ["message"] = message
+            });
         }
 
         // ---- alliance membership -------------------------------------------
@@ -11484,92 +11490,74 @@ public sealed class BackendService : IDisposable
             }
         }
 
-        private static readonly object FarmRecallFlowLogLock = new();
-        private static readonly object FarmNodeDiagnosticLogLock = new();
-
-        private static bool FarmJsonlLoggingEnabled
-        {
-            get
-            {
-                if (Environment.GetCommandLineArgs().Any(arg =>
-                    string.Equals(arg, "--farm-log", StringComparison.OrdinalIgnoreCase)))
-                    return true;
-
-                var value = Environment.GetEnvironmentVariable("FESTICAL_FARM_LOG");
-                return string.Equals(value, "1", StringComparison.Ordinal)
-                    || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        private static string FarmRecallFlowLogPath => Path.Combine(
-            AppContext.BaseDirectory,
-            "logs",
-            "auto-farm-recall-flow.jsonl");
-
         private void PersistFarmRecallFlow(string eventName, int slotIndex, ulong marchIndex,
             ulong marchEntityId, JsonObject? details = null)
         {
-            if (!FarmJsonlLoggingEnabled)
-                return;
-
-            try
-            {
-                var entry = new JsonObject
-                {
-                    ["timestamp_utc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-                    ["account_id"] = JsonValue.Create(Id),
-                    ["event"] = eventName,
-                    ["slot_index"] = JsonValue.Create(slotIndex),
-                    ["march_index"] = JsonValue.Create(marchIndex),
-                    ["march_entity_id"] = JsonValue.Create(marchEntityId)
-                };
-                if (details is not null)
-                    entry["details"] = details.DeepClone();
-
-                lock (FarmRecallFlowLogLock)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(FarmRecallFlowLogPath)!);
-                    File.AppendAllText(FarmRecallFlowLogPath, entry.ToJsonString() + Environment.NewLine);
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                Log($"Could not save Auto Farm recall flow: {exception.Message}", "debug");
-            }
+            var payload = details?.DeepClone() as JsonObject ?? new JsonObject();
+            payload["slot_index"] = slotIndex;
+            payload["march_index"] = JsonValue.Create(marchIndex);
+            payload["march_entity_id"] = JsonValue.Create(marchEntityId);
+            JsonLog.Write(JsonLog.Farm, Id, eventName, payload);
         }
-
-        private static string FarmNodeDiagnosticLogPath => Path.Combine(
-            AppContext.BaseDirectory,
-            "logs",
-            "auto-farm-node-diagnostics.jsonl");
 
         private void PersistFarmNodeDiagnostic(AutoFarmSlotPayload slot, JsonObject diagnostic)
         {
-            if (!FarmJsonlLoggingEnabled)
-                return;
+            JsonLog.Write(JsonLog.FarmNodes, Id, "node_diagnostics", new JsonObject
+            {
+                ["slot_index"] = slot.Index,
+                ["node_diagnostics"] = diagnostic.DeepClone()
+            });
+        }
 
+        private static string InboundEventName(ushort opcode)
+        {
+            Opcodes.Names.TryGetValue(opcode, out var opcodeName);
+            return opcodeName is null ? $"inbound_0x{opcode:X4}" : $"inbound_{opcodeName}";
+        }
+
+        /// <summary>Receipt without payload, for a frame the server repeats until it stops.</summary>
+        private void LogInboundReceipt(ushort opcode, string category) =>
+            JsonLog.Write(category, Id, InboundEventName(opcode));
+
+        /// <summary>
+        /// One decoded inbound frame into the JSON log: the parsed fields are
+        /// the payload (the nested bytes fields carry their own hex), so the
+        /// raw body is kept only when the parse failed and nothing else holds it.
+        /// </summary>
+        private void DumpInboundFrame(ushort opcode, byte[] body, string category)
+        {
+            var details = new JsonObject { ["opcode"] = $"0x{opcode:X4}" };
+            var fieldsJson = new JsonArray();
             try
             {
-                var entry = new JsonObject
+                foreach (var field in Protocol.Parse(body))
                 {
-                    ["timestamp_utc"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-                    ["account_id"] = JsonValue.Create(Id),
-                    ["slot_index"] = JsonValue.Create(slot.Index),
-                    ["node_diagnostics"] = diagnostic.DeepClone()
-                };
-                var path = FarmNodeDiagnosticLogPath;
-                lock (FarmNodeDiagnosticLogLock)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.AppendAllText(path, entry.ToJsonString() + Environment.NewLine);
+                    var fieldJson = new JsonObject
+                    {
+                        ["number"] = field.Number,
+                        ["kind"] = field.Kind.ToString()
+                    };
+                    if (field.IsVarint)
+                        fieldJson["varint"] = JsonValue.Create(field.Varint);
+                    else
+                        fieldJson["bytes_hex"] = Convert.ToHexString(field.Data);
+                    fieldsJson.Add(fieldJson);
                 }
+
+                details["fields"] = fieldsJson;
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (ProtocolError)
             {
-                Log($"Could not save Auto Farm node diagnostics: {exception.Message}", "debug");
+                details["body_hex"] = Convert.ToHexString(body);
+                details["parse_error"] = true;
             }
+
+            JsonLog.Write(category, Id, InboundEventName(opcode), details);
         }
+
+        /// <summary>One frame the backend put on the wire, for the frame stream.</summary>
+        private void LogSentFrame(ushort opcode, byte[] body) =>
+            JsonLog.WriteFrame(Id, "out", opcode, body);
 
         private JsonObject BuildFarmNodeDiagnostics(AutoFarmSlotPayload slot, string reason)
         {
@@ -13948,7 +13936,19 @@ public sealed class BackendService : IDisposable
                 ["mode"] = currentMode,
                 ["pending_count"] = pendingCount,
                 ["total_helps"] = JsonValue.Create(totalHelps),
+                ["contribution"] = JsonValue.Create(dayContribution),
                 ["error_code"] = errorCode
+            });
+
+            JsonLog.Write(JsonLog.Help, Id, "alliance_help_state", new JsonObject
+            {
+                ["state"] = state,
+                ["enabled"] = enabled ?? settingOn,
+                ["mode"] = currentMode,
+                ["pending_count"] = pendingCount,
+                ["error_code"] = errorCode,
+                ["total_helps"] = JsonValue.Create(totalHelps),
+                ["contribution"] = JsonValue.Create(dayContribution)
             });
         }
 
@@ -15571,42 +15571,28 @@ public sealed class BackendService : IDisposable
 
             if (opcode is 0x2791 or 0x2793 or 0x2794 or 0x2795 or 0x2796 or
                 0x27C9 or 0x27CA or 0x2940 or 0x380B or 0x2BD6 or 0x2BDF or
-                0x2959)
+                0x2959 or Protocol.GuildAssistListRequest or Protocol.GuildAssistListReply or
+                Protocol.GuildAssistUpdateNotice or Protocol.GuildAssistHelpOtherRequest or
+                Protocol.GuildAssistHelpOtherReply or Protocol.GuildAssistDayContributionNotice)
             {
-                Opcodes.Names.TryGetValue(opcode, out var opcodeName);
-                var eventName = opcodeName is null
-                    ? $"inbound_0x{opcode:X4}"
-                    : $"inbound_{opcodeName}";
-                var fieldsJson = new JsonArray();
-                try
+                var assist = opcode is Protocol.GuildAssistListRequest or Protocol.GuildAssistListReply or
+                    Protocol.GuildAssistUpdateNotice or Protocol.GuildAssistHelpOtherRequest or
+                    Protocol.GuildAssistHelpOtherReply or Protocol.GuildAssistDayContributionNotice;
+                if (JsonLog.Enabled(assist ? JsonLog.Help : JsonLog.Farm))
                 {
-                    foreach (var field in Protocol.Parse(body))
-                    {
-                        var fieldJson = new JsonObject
-                        {
-                            ["number"] = field.Number,
-                            ["kind"] = field.Kind.ToString()
-                        };
-                        if (field.IsVarint)
-                            fieldJson["varint"] = JsonValue.Create(field.Varint);
-                        else
-                            fieldJson["bytes_hex"] = Convert.ToHexString(field.Data);
-                        fieldsJson.Add(fieldJson);
-                    }
+                    // The assist notice is re-pushed by the server for every helper
+                    // (up to dozens in a second): the receipt places it in the
+                    // timeline, its growing payload adds nothing the help state and
+                    // the list reply do not already say.
+                    if (opcode == Protocol.GuildAssistUpdateNotice)
+                        LogInboundReceipt(opcode, JsonLog.Help);
+                    else
+                        DumpInboundFrame(opcode, body, assist ? JsonLog.Help : JsonLog.Farm);
                 }
-                catch (ProtocolError)
-                {
-                    fieldsJson = new JsonArray(new JsonObject { ["parse_error"] = true });
-                }
-
-                PersistFarmRecallFlow(eventName, -1, 0, 0,
-                    new JsonObject
-                    {
-                        ["opcode"] = $"0x{opcode:X4}",
-                        ["body_hex"] = Convert.ToHexString(body),
-                        ["fields"] = fieldsJson
-                    });
             }
+
+            if (JsonLog.Enabled(JsonLog.Frames))
+                JsonLog.WriteFrame(Id, "in", opcode, body);
 
             switch (opcode)
             {
@@ -16803,7 +16789,8 @@ public sealed class BackendService : IDisposable
             Log("Connecting to the GameServer and initializing the account session.");
             var game = new GameClient(host, port, 10.0)
             {
-                OnFrame = ReceiveFrame
+                OnFrame = ReceiveFrame,
+                OnSend = LogSentFrame
             };
             _connecting = game;
             try
@@ -16822,7 +16809,11 @@ public sealed class BackendService : IDisposable
                         throw;
                     Log($"First GameServer address failed; retrying {routeHost} via {picked.Ip}.", "warn");
                     host = picked.Ip;
-                    game = new GameClient(host, port, 10.0) { OnFrame = ReceiveFrame };
+                    game = new GameClient(host, port, 10.0)
+                    {
+                        OnFrame = ReceiveFrame,
+                        OnSend = LogSentFrame
+                    };
                     _connecting = game;
                     game.Connect(Left(10.0));
                 }

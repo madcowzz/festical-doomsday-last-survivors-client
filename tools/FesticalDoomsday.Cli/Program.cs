@@ -212,6 +212,17 @@ static void PrintHelp()
         Commands may be piped in or entered interactively. Account files contain
         live login credentials; keep them private.
 
+        JSON session log (logs/session-<utc>-<pid>.jsonl per run; raw frames go
+        to a separate session-<utc>-<pid>-frames.jsonl; every line carries a
+        per-run seq shared by both files to order events across them):
+          GUI: FesticalDoomsdayClient.exe --json-log=farm,help
+               bare --json-log enables every message category;
+               --json-log=all (or --log-frames) opens the frame file too
+          CLI: FESTICAL_JSON_LOG=help,farm  (all / * = everything; frames = frames only)
+          Categories: farm, farm-nodes, help, log, frames. The log category
+          mirrors the console lines (info/warn/error/debug); debug lines need
+          FESTICALDOOMSDAY_LOG_LEVEL=Debug (CLI) or the Debug level in the GUI.
+
         Update Client:
           update-client --game-path <folder> [--dump <dump.cs>] [--check] [--dry-run]
           (opcodes-update is kept as an alias)

@@ -33,7 +33,9 @@ internal static class Program
 
         var lifetimeArgs = args
             .Where(arg => !string.Equals(arg, "--crash-log", StringComparison.OrdinalIgnoreCase)
-                       && !string.Equals(arg, "--farm-log", StringComparison.OrdinalIgnoreCase)
+                       && !string.Equals(arg, "--json-log", StringComparison.OrdinalIgnoreCase)
+                       && !arg.StartsWith("--json-log=", StringComparison.OrdinalIgnoreCase)
+                       && !string.Equals(arg, "--log-frames", StringComparison.OrdinalIgnoreCase)
                        && !string.Equals(arg, "--install-webview2", StringComparison.OrdinalIgnoreCase))
             .ToArray();
 

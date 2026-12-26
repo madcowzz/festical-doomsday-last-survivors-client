@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -55,6 +56,9 @@ internal sealed class GameClient : IDisposable
 
     /// <summary>Optional callback for decoded game-server frames.</summary>
     public Action<ushort, byte[]>? OnFrame { get; set; }
+
+    /// <summary>Optional callback for frames written to the server, with the opcode in compiled space.</summary>
+    public Action<ushort, byte[]>? OnSend { get; set; }
 
     /// <summary>Learned from the server's world pushes.</summary>
     public ulong? ArmyId { get; private set; }
@@ -222,6 +226,23 @@ internal sealed class GameClient : IDisposable
                 // sends would keep scribbling half-frames onto.
                 Close();
                 throw;
+            }
+        }
+
+        var onSend = OnSend;
+        if (onSend is not null && frame.Length >= Protocol.Header)
+        {
+            var wire = BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(2, 2));
+            var body = frame.Length > Protocol.Header
+                ? frame[Protocol.Header..]
+                : Array.Empty<byte>();
+            try
+            {
+                onSend(ProtocolLayout.NormalizeIncomingOpcode(wire), body);
+            }
+            catch (Exception)
+            {
+                // Logging a sent frame must never turn into a send failure.
             }
         }
     }
