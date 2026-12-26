@@ -9,9 +9,9 @@
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
     <RootNamespace>FesticalDoomsday.Cli</RootNamespace>
     <AssemblyName>FesticalDoomsdayClient.Cli</AssemblyName>
-    <Version>4.5.0</Version>
-    <FileVersion>4.5.0.0</FileVersion>
-    <AssemblyVersion>4.5.0.0</AssemblyVersion>
+    <Version>4.6.0</Version>
+    <FileVersion>4.6.0.0</FileVersion>
+    <AssemblyVersion>4.6.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>

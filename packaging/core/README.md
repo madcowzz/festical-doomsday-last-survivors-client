@@ -1,6 +1,6 @@
 # FesticalDoomsday.Client.Core — Developer Distribution
 
-Version **4.5.0** · Target framework **net10.0** · No Avalonia or WPF dependency.
+Version **4.6.0** · Target framework **net10.0** · No Avalonia or WPF dependency.
 
 This archive contains the shared Festical Doomsday Last Survivors Client Core library:
 
@@ -35,7 +35,7 @@ dotnet run
 If the release includes `FesticalDoomsday.Client.Core-net10.0.nupkg`:
 
 ```bash
-dotnet add package FesticalDoomsday.Client.Core --version 4.5.0 --source ./path/to/release-folder
+dotnet add package FesticalDoomsday.Client.Core --version 4.6.0 --source ./path/to/release-folder
 ```
 
 ## What is supported
