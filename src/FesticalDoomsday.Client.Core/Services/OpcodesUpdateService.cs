@@ -11,7 +11,7 @@ public sealed class OpcodesUpdateService
     private readonly IIl2CppDumperRunner _dumperRunner;
     private readonly IOpcodeWriter _writer;
     private readonly IProtocolLayoutSource _layoutSource;
-    private readonly IProtocolLayoutWriter? _layoutWriter;
+    private readonly IProtocolLayoutWriter _layoutWriter;
     private readonly GpcLoginJsonWriter _gpcLoginWriter;
     private readonly string _destinationPath;
     private readonly Func<OpcodeSnapshot> _currentSnapshot;
