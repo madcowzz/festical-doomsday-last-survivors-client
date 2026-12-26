@@ -69,7 +69,7 @@ public partial class MainWindow : Window
     private object? _techButtonForeground;
     private bool _customServerEnabled;
     private string? _customServerHost;
-    private string _helpMode = "human";
+    private bool _syncingHelpMode;
     private bool _consoleVisible = true;
     /// <summary>True while a background scroll-to-end request is queued.</summary>
     private bool _consoleScrollPending;
@@ -132,6 +132,7 @@ public partial class MainWindow : Window
         _consoleVisible = _verbosity != LogVerbosity.Off;
         ApplyConsoleVisibility();
         LoadAccounts();
+        SyncHelpModePicker();
         UpdateLogLevelButton();
         AddLog(Localizer.Instance.Format("TextApplicationReadyCredentialsStored"));
         RefreshUi();
@@ -1351,23 +1352,23 @@ public partial class MainWindow : Window
 
     private void HelpMode_Checked(object sender, RoutedEventArgs e)
     {
-        if (IsBusy || sender is not RadioButton { Tag: string mode } || mode == _helpMode)
+        if (_syncingHelpMode || IsBusy || sender is not RadioButton { Tag: string mode })
             return;
-        var wasDisabled = _helpMode == "disabled";
-        _helpMode = mode;
+        // The radio is the fleet picker: it writes the mode into every
+        // account's own settings, and every connected account is re-stated
+        // right away. An offline account keeps the mode for its next connect.
+        var wasDisabled = _accounts.Count > 0 && _accounts.All(a => a.AllianceHelpMode == "disabled");
         var sent = 0;
         var failed = 0;
-        foreach (var account in _accounts.Where(a => a.IsConnected))
+        foreach (var account in _accounts)
         {
-            if (!Send(account, new { action = "alliance_help_mode", account = account.CapturePath, mode }))
-            {
-                failed++;
+            if (account.AllianceHelpMode != mode)
+                account.AllianceHelpMode = mode;
+            if (!account.IsConnected)
                 continue;
-            }
-
-            sent++;
-            if (wasDisabled && mode != "disabled" &&
-                !Send(account, new { action = "alliance_auto_help", account = account.CapturePath, enabled = true }))
+            if (SendAllianceHelpMode(account))
+                sent++;
+            else
                 failed++;
         }
 
@@ -1380,6 +1381,54 @@ public partial class MainWindow : Window
             AddLog(Localizer.Instance.Format("TextNoAccountConnectedSelection"), "warn");
         if (failed > 0)
             AddLog(Localizer.Instance.Format("TextAccountsFailedHelpMode", failed), "warn");
+    }
+
+    /// <summary>
+    /// Sends this account's own Auto Help setting to the backend. The backend
+    /// owns the state: it writes the mode into the account JSON and runs help
+    /// on its own session, restoring it at every connect, manual or automatic.
+    /// </summary>
+    private bool SendAllianceHelpMode(AccountSession account)
+    {
+        if (!account.IsConnected)
+            return false;
+        return Send(account, new
+        {
+            action = "alliance_help_mode",
+            account = account.CapturePath,
+            mode = account.AllianceHelpMode
+        });
+    }
+
+    /// <summary>
+    /// Shows the shared mode in the toolbar radio. All accounts on the same
+    /// mode move the picker; a mixed fleet leaves it where it is.
+    /// </summary>
+    private void SyncHelpModePicker()
+    {
+        if (_accounts.Count == 0)
+            return;
+        var mode = _accounts[0].AllianceHelpMode;
+        if (_accounts.Any(account => account.AllianceHelpMode != mode))
+            return;
+        var button = mode switch
+        {
+            "fast" => HelpModeFastButton,
+            "instant" => HelpModeInstantButton,
+            "disabled" => HelpModeDisabledButton,
+            _ => HelpModeHumanButton
+        };
+        if (button.IsChecked == true)
+            return;
+        _syncingHelpMode = true;
+        try
+        {
+            button.IsChecked = true;
+        }
+        finally
+        {
+            _syncingHelpMode = false;
+        }
     }
 
     private void AllianceName_TextChanged(object sender, TextChangedEventArgs e)
@@ -1886,9 +1935,6 @@ public partial class MainWindow : Window
                             account.GuildName = ReadString(message, "guild_name") ?? string.Empty;
                         }
 
-                        Send(account, new { action = "alliance_help_mode", account = account.CapturePath, mode = _helpMode });
-                        if (_helpMode != "disabled")
-                            Send(account, new { action = "alliance_auto_help", account = account.CapturePath, enabled = true });
                         SendFarmPlanIfEnabled(account);
                     }
                     if (message.TryGetProperty("message", out var connectionMessage) &&

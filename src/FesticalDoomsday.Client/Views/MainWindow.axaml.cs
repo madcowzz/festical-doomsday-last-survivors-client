@@ -653,15 +653,7 @@ public partial class MainWindow : Window
         if (account.AllianceHelpMode != result.HelpMode)
         {
             account.AllianceHelpMode = result.HelpMode;
-            if (account.IsConnected)
-            {
-                TrySendToBackend(account, new
-                {
-                    action = "alliance_help_mode",
-                    account = account.CapturePath,
-                    mode = result.HelpMode
-                });
-            }
+            SendAllianceHelpMode(account);
         }
 
         if (account.CustomName != result.CustomName)
@@ -1209,20 +1201,9 @@ public partial class MainWindow : Window
             // Only a safety net for a backend that stopped answering: the
             // backend bounds every attempt itself (ConnectBudgetSeconds, 45 s)
             // and reports the reason, before this gives up and cancels it.
-            var connected = await attempt.Task.WaitAsync(TimeSpan.FromSeconds(60));
-            if (connected)
-            {
-                // Sync the current toggle state even when it is off: the
-                // backend account object survives a disconnect.
-                TrySendToBackend(account, new
-                {
-                    action = "alliance_help_mode",
-                    account = account.CapturePath,
-                    mode = account.AllianceHelpMode
-                });
-            }
-
-            return connected;
+            // Help needs no call here: the backend reads this account's own
+            // setting from its account JSON at every connect.
+            return await attempt.Task.WaitAsync(TimeSpan.FromSeconds(60));
         }
         catch (TimeoutException)
         {
@@ -1247,7 +1228,6 @@ public partial class MainWindow : Window
             if (ReferenceEquals(account.ConnectionAttempt, attempt))
                 account.ConnectionAttempt = null;
             RefreshUi();
-            EnableAllianceHelpForConnectedAccounts();
         }
     }
 
@@ -2088,15 +2068,7 @@ public partial class MainWindow : Window
         foreach (var account in targets)
         {
             account.AllianceHelpMode = mode;
-            if (account.IsConnected)
-            {
-                TrySendToBackend(account, new
-                {
-                    action = "alliance_help_mode",
-                    account = account.CapturePath,
-                    mode
-                });
-            }
+            SendAllianceHelpMode(account);
         }
 
         SetStatus(Localizer.Instance.Format("TextHelpSpeedSetForSelected", HelpModeLabel(mode), targets.Count), "success");
@@ -2477,70 +2449,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private void EnableAllianceHelpForConnectedAccounts()
+    /// <summary>
+    /// Sends this account's own Auto Help setting to the backend. The backend
+    /// owns the state: it writes the mode into the account JSON and runs help
+    /// on its own session, restoring it at every connect, manual or automatic.
+    /// </summary>
+    private void SendAllianceHelpMode(AccountSession account)
     {
-        var disabledAccounts = _accounts
-            .Where(account => account.IsConnected && account.AllianceHelpMode == "disabled")
-            .ToArray();
-        if (disabledAccounts.Length > 0)
-        {
-            // Still propagate the disabled choice: the backend account object
-            // survives disconnects, so a mode picked while offline must reach
-            // it on the next connect instead of leaving a stale pacing mode.
-            foreach (var account in disabledAccounts)
-            {
-                TrySendToBackend(account, new
-                {
-                    action = "alliance_help_mode",
-                    account = account.CapturePath,
-                    mode = account.AllianceHelpMode
-                });
-            }
-
+        if (!account.IsConnected)
             return;
-        }
-
-        // An account does not have to wait for every other account: as soon as
-        // it is in the world, its own alliance help can run. The backend keeps
-        // the state per account and pauses it while the account is guildless.
-        var toEnable = _accounts
-            .Where(account => account.IsConnected && !account.AllianceHelpEnabled)
-            .ToArray();
-        if (toEnable.Length == 0)
-            return;
-
-        var enabled = 0;
-        var failed = 0;
-        foreach (var account in toEnable)
+        TrySendToBackend(account, new
         {
-            // A freshly connected account has to inherit the speed picker
-            // choice too, so every enable also re-states the current mode.
-            var modeSent = TrySendToBackend(account, new
-            {
-                action = "alliance_help_mode",
-                account = account.CapturePath,
-                mode = account.AllianceHelpMode
-            });
-            if (modeSent && TrySendToBackend(account, new
-                {
-                    action = "alliance_auto_help",
-                    account = account.CapturePath,
-                    enabled = true
-                }))
-            {
-                enabled++;
-            }
-            else
-            {
-                failed++;
-            }
-        }
-
-        var summary = Localizer.Instance.Format("TextAllianceAutoHelpEnabled", enabled);
-        if (failed > 0)
-            summary += Localizer.Instance.Format("TextAccountsFailed", failed);
-        SetStatus(summary, failed == 0 ? "success" : "warn");
-        AddLog(summary, failed == 0 ? "success" : "warn");
+            action = "alliance_help_mode",
+            account = account.CapturePath,
+            mode = account.AllianceHelpMode
+        });
     }
 
     private void HelpMode_Checked(object? sender, RoutedEventArgs e)

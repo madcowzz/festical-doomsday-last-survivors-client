@@ -445,16 +445,17 @@ public class SectionBBackendServiceTests
         var account = NewAccount();
         try
         {
-            SetField(account, "_helpEnabled", true);
+            Invoke(account, "SetAllianceHelpMode", "human");
 
             Invoke(account, "SetAllianceHelpMode", "disabled");
 
+            // The mode is the switch: no separate enabled flag to keep in
+            // sync, and the disabled setting rejects the legacy enable.
             Assert.Equal("disabled", GetField(account, "_helpMode"));
-            Assert.False((bool)GetField(account, "_helpEnabled")!);
             var exception = Assert.Throws<ArgumentException>(() =>
                 Invoke(account, "SetAllianceAutoHelp", true));
             Assert.Contains("disabled", exception.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.False((bool)GetField(account, "_helpEnabled")!);
+            Assert.Equal("disabled", GetField(account, "_helpMode"));
         }
         finally
         {

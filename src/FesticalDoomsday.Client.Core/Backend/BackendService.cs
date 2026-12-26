@@ -1683,7 +1683,13 @@ public sealed class BackendService : IDisposable
         /// their sleep.
         /// </summary>
         private readonly ManualResetEventSlim _workerWake = new(false);
-        private bool _helpEnabled;
+        /// <summary>
+        /// This account's own Alliance Auto Help setting and switch. It is
+        /// loaded from the account JSON at every connect (the interface writes
+        /// the same file, so both sides read the one value) and persisted when
+        /// it changes. There is no separate runtime flag: "disabled" is off,
+        /// any pacing mode is on.
+        /// </summary>
         private string _helpMode = AllianceHelpModeHuman;
         private double _lastListRequest;
         private double _lastHelpRequest;
@@ -2566,7 +2572,7 @@ public sealed class BackendService : IDisposable
                     _helpRetryCount = 0;
                 }
 
-                if (IsHelpEnabled())
+                if (_game is not null && IsHelpEnabled())
                 {
                     EmitHelpState("waiting", true);
                     RequestAllianceAssistList(force: true);
@@ -2576,16 +2582,17 @@ public sealed class BackendService : IDisposable
             {
                 Log("Alliance state: this account is not in an Alliance. " +
                     "Alliance Auto Help will wait until it joins one.", "warn");
-                if (IsHelpEnabled())
+                if (_game is not null && IsHelpEnabled())
                     EmitHelpState("no_guild", true);
             }
         }
 
+        /// <summary>True when this account's own help setting is on.</summary>
         private bool IsHelpEnabled()
         {
             lock (_helpLock)
             {
-                return _helpEnabled;
+                return _helpMode != AllianceHelpModeDisabled;
             }
         }
 
@@ -13913,19 +13920,19 @@ public sealed class BackendService : IDisposable
 
         private void EmitHelpState(string state, bool? enabled = null, int pendingCount = 0, int errorCode = 0)
         {
-            bool currentEnabled;
+            bool settingOn;
             ulong totalHelps;
             string currentMode;
             lock (_helpLock)
             {
-                currentEnabled = _helpEnabled;
+                settingOn = _helpMode != AllianceHelpModeDisabled;
                 totalHelps = _totalHelps;
                 currentMode = _helpMode;
             }
 
             _emit("alliance_help_state", Id, new JsonObject
             {
-                ["enabled"] = enabled ?? currentEnabled,
+                ["enabled"] = enabled ?? settingOn,
                 ["state"] = state,
                 ["mode"] = currentMode,
                 ["pending_count"] = pendingCount,
@@ -13934,11 +13941,16 @@ public sealed class BackendService : IDisposable
             });
         }
 
-        private void DisableAllianceAutoHelp(string state = "off")
+        /// <summary>
+        /// Ends help for the current connection only (disconnect, dropped
+        /// server or a failed send). The account's own setting is untouched:
+        /// the next connect restores it, so a reconnect resumes help with no
+        /// interface round-trip.
+        /// </summary>
+        private void StopAllianceHelpForSession(string state = "off")
         {
             lock (_helpLock)
             {
-                _helpEnabled = false;
                 _helpRetryAt = 0.0;
                 _helpRetryCount = 0;
             }
@@ -13946,7 +13958,11 @@ public sealed class BackendService : IDisposable
             EmitHelpState(state, false);
         }
 
-        /// <summary>Switches the Auto Help pacing the UI speed picker picked.</summary>
+        /// <summary>
+        /// Sets this account's own Auto Help setting. The mode is the switch
+        /// ("disabled" is off) and the value is persisted in the account JSON,
+        /// so the backend restores it at every connect, manual or automatic.
+        /// </summary>
         private void SetAllianceHelpMode(string? mode)
         {
             if (string.IsNullOrWhiteSpace(mode))
@@ -13959,6 +13975,7 @@ public sealed class BackendService : IDisposable
                     "Alliance Auto Help mode must be \"human\", \"fast\", \"instant\" or \"disabled\".");
 
             bool modeChanged;
+            bool connected;
             lock (_helpLock)
             {
                 modeChanged = _helpMode != mode;
@@ -13967,13 +13984,12 @@ public sealed class BackendService : IDisposable
                 // delay the previous mode put on the timers.
                 _lastListRequest = 0.0;
                 _lastHelpRequest = 0.0;
-                if (mode == AllianceHelpModeDisabled)
-                {
-                    _helpEnabled = false;
-                    _helpRetryAt = 0.0;
-                    _helpRetryCount = 0;
-                }
+                _helpRetryAt = 0.0;
+                _helpRetryCount = 0;
+                connected = _game is not null;
             }
+
+            PersistAllianceHelpMode();
 
             // Re-stating the same pacing is a routine step of connecting an
             // account: logging it again doubles the line on the console.
@@ -13983,7 +13999,36 @@ public sealed class BackendService : IDisposable
                     : $"Alliance Auto Help speed set to {DescribeHelpMode(mode)}.");
             else
                 Log($"Alliance Auto Help speed is already {DescribeHelpMode(mode)}.", "debug");
-            EmitHelpState(mode != AllianceHelpModeDisabled && IsHelpEnabled() ? "waiting" : "off");
+
+            if (mode == AllianceHelpModeDisabled || !connected)
+            {
+                // Off while disabled, or while offline: the setting is saved
+                // and the next connect starts help on its own.
+                EmitHelpState("off", false);
+                return;
+            }
+
+            StartAllianceHelpOnSession();
+        }
+
+        /// <summary>
+        /// Writes this account's own help setting to its account JSON (the
+        /// same file the interface reads and writes).
+        /// </summary>
+        private void PersistAllianceHelpMode()
+        {
+            string mode;
+            lock (_helpLock)
+                mode = _helpMode;
+            try
+            {
+                AccountStore.TryUpdateAccountJson(_lastCapturePath ?? Id,
+                    root => root["alliance_help_mode"] = mode);
+            }
+            catch (Exception exception)
+            {
+                Log($"Could not save the Alliance Auto Help setting: {exception.Message}", "warn");
+            }
         }
 
         /// <summary>The pace between assistance-list refreshes; call under <see cref="_helpLock"/>.</summary>
@@ -14054,7 +14099,7 @@ public sealed class BackendService : IDisposable
             bool due;
             lock (_helpLock)
             {
-                due = _helpEnabled && _helpRetryAt > 0 && Monotonic.Now >= _helpRetryAt;
+                due = _helpMode != AllianceHelpModeDisabled && _helpRetryAt > 0 && Monotonic.Now >= _helpRetryAt;
                 if (due)
                     _helpRetryAt = 0.0;
             }
@@ -14075,7 +14120,7 @@ public sealed class BackendService : IDisposable
             GameClient? game;
             lock (_helpLock)
             {
-                if (!_helpEnabled)
+                if (_helpMode == AllianceHelpModeDisabled)
                     return false;
                 var now = Monotonic.Now;
                 if (!force && now - _lastListRequest < HelpListIntervalSeconds())
@@ -14093,43 +14138,26 @@ public sealed class BackendService : IDisposable
             catch (Exception exception) when (exception is IOException or ObjectDisposedException or SocketException)
             {
                 Log($"Alliance Auto Help list request failed: {exception.Message}", "error");
-                DisableAllianceAutoHelp("error");
+                StopAllianceHelpForSession("error");
                 return false;
             }
 
             return true;
         }
 
-        private void SetAllianceAutoHelp(bool? enabled)
+        /// <summary>
+        /// Starts helping on the current session from this account's own
+        /// setting. Returns true when the assistance list request went out.
+        /// </summary>
+        private bool StartAllianceHelpOnSession()
         {
-            if (enabled is null)
-                throw new ArgumentException("Alliance Auto Help enabled must be a boolean.");
-            if (!enabled.Value)
-            {
-                DisableAllianceAutoHelp();
-                Log("Alliance Auto Help stopped.");
-                return;
-            }
-
-            lock (_helpLock)
-            {
-                if (_helpMode == AllianceHelpModeDisabled)
-                    throw new ArgumentException(
-                        "Alliance Auto Help is disabled; choose a speed mode before enabling it.");
-                if (_game is null)
-                    throw new ArgumentException("Connect this account before starting Alliance Auto Help.");
-                _helpEnabled = true;
-                _lastListRequest = 0.0;
-                _lastHelpRequest = 0.0;
-            }
-
             var guild = GetGuildState();
             if (guild.Known && !guild.InGuild)
             {
                 EmitHelpState("no_guild", true);
                 Log("Alliance Auto Help is on; this account is not in an Alliance yet. " +
                     "It will start helping as soon as the server confirms a join.", "warn");
-                return;
+                return false;
             }
 
             EmitHelpState("waiting", true);
@@ -14141,21 +14169,55 @@ public sealed class BackendService : IDisposable
                 // the Alliance later must resume help without a reconnect.
                 if (IsHelpEnabled())
                     EmitHelpState("waiting", true);
-                return;
+                return false;
             }
 
             Log("Alliance Auto Help started; monitoring this account's alliance.");
+            return true;
+        }
+
+        /// <summary>
+        /// Picks up this account's own help setting on a fresh session, with no
+        /// interface round-trip: Auto Connect, the Auto Disconnect For Next Farm
+        /// cycle and duplicate-login recovery all resume help by themselves.
+        /// </summary>
+        private void RestoreAllianceHelpAfterConnect()
+        {
+            if (!IsHelpEnabled())
+                return;
+            StartAllianceHelpOnSession();
+        }
+
+        private void SetAllianceAutoHelp(bool? enabled)
+        {
+            if (enabled is null)
+                throw new ArgumentException("Alliance Auto Help enabled must be a boolean.");
+            if (!enabled.Value)
+            {
+                // Legacy switch-off: the same as choosing the disabled mode.
+                SetAllianceHelpMode(AllianceHelpModeDisabled);
+                return;
+            }
+
+            lock (_helpLock)
+            {
+                if (_helpMode == AllianceHelpModeDisabled)
+                    throw new ArgumentException(
+                        "Alliance Auto Help is disabled; choose a speed mode before enabling it.");
+                if (_game is null)
+                    throw new ArgumentException("Connect this account before starting Alliance Auto Help.");
+                _lastListRequest = 0.0;
+                _lastHelpRequest = 0.0;
+                _helpRetryAt = 0.0;
+                _helpRetryCount = 0;
+            }
+
+            StartAllianceHelpOnSession();
         }
 
         private void HandleAllianceAssistFrame(ushort opcode, byte[] body)
         {
-            bool enabled;
-            lock (_helpLock)
-            {
-                enabled = _helpEnabled;
-            }
-
-            if (!enabled)
+            if (!IsHelpEnabled())
                 return;
 
             if (opcode == Protocol.GuildAssistHelpOtherReply)
@@ -14268,7 +14330,7 @@ public sealed class BackendService : IDisposable
                 GameClient? game;
                 lock (_helpLock)
                 {
-                    if (!_helpEnabled)
+                    if (_helpMode == AllianceHelpModeDisabled)
                         return;
                     if (Monotonic.Now - _lastHelpRequest < HelpCooldownSeconds())
                     {
@@ -14291,7 +14353,7 @@ public sealed class BackendService : IDisposable
                 catch (Exception exception) when (exception is IOException or ObjectDisposedException or SocketException)
                 {
                     Log($"Alliance Auto Help request failed: {exception.Message}", "error");
-                    DisableAllianceAutoHelp("error");
+                    StopAllianceHelpForSession("error");
                     return;
                 }
 
@@ -16278,7 +16340,7 @@ public sealed class BackendService : IDisposable
                     ClearInFlightAfterServerDrop();
                     EmitCityQueueState();
                     game.Close();
-                    DisableAllianceAutoHelp("off");
+                    StopAllianceHelpForSession("off");
                     _emit("connection", Id, new JsonObject
                     {
                         ["connected"] = false,
@@ -16394,9 +16456,12 @@ public sealed class BackendService : IDisposable
 
             lock (_helpLock)
             {
-                _helpEnabled = false;
+                // The pacing timers restart; the setting itself is read from
+                // the account JSON below, together with the capture values.
                 _lastListRequest = 0.0;
                 _lastHelpRequest = 0.0;
+                _helpRetryAt = 0.0;
+                _helpRetryCount = 0;
             }
 
             DrainGuildReplies();
@@ -16437,6 +16502,19 @@ public sealed class BackendService : IDisposable
                 throw new ArgumentException("captured_f3.json not found. Import a capture file first.");
             using var captureDocument = JsonDocument.Parse(AccountStore.ReadAccountJsonText(capturePath));
             var capture = captureDocument.RootElement;
+            // This account's own help setting rides along in the account JSON
+            // the interface writes: the backend owns the value from connect on.
+            var helpMode = capture.TryGetProperty("alliance_help_mode", out var helpModeElement) &&
+                           helpModeElement.ValueKind == JsonValueKind.String
+                ? helpModeElement.GetString()?.Trim().ToLowerInvariant()
+                : null;
+            lock (_helpLock)
+            {
+                _helpMode = helpMode is AllianceHelpModeHuman or AllianceHelpModeFast
+                    or AllianceHelpModeInstant or AllianceHelpModeDisabled
+                    ? helpMode
+                    : AllianceHelpModeHuman;
+            }
             var request = capture.TryGetProperty("ls_request", out var requestElement) &&
                           requestElement.ValueKind == JsonValueKind.Object
                 ? requestElement
@@ -16777,6 +16855,7 @@ public sealed class BackendService : IDisposable
                     ["in_guild"] = guild?.InGuild ?? false,
                     ["guild_name"] = guild?.DisplayName ?? string.Empty
                 });
+                RestoreAllianceHelpAfterConnect();
                 Log("Connected and ready for Alliance actions.");
                 return true;
             }
@@ -17008,7 +17087,7 @@ public sealed class BackendService : IDisposable
 
             _farmWake.Set();
 
-            DisableAllianceAutoHelp();
+            StopAllianceHelpForSession();
             _stopReader = true;
             _reader = null;
             var game = _game;
