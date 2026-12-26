@@ -1,19 +1,20 @@
 # Festical Doomsday Last Survivors Client
 
-Unofficial multi-account manager for **Doomsday: Last Survivors** (Festical Doomsday). **Version 4.6.0**.
+Unofficial multi-account manager for **Doomsday: Last Survivors** (Festical Doomsday). **Version 4.6.1**.
 
 One window for all your accounts: connect them together, run alliance actions, automations and a shared log — with the game protocol, raw TCP client and edge routing written from scratch in C#.
 
 > Unofficial community client — **not** made, endorsed or supported by IGG. Use at your own risk and only with throwaway accounts (see below).
 
-## What's new in 4.6.0
+## What's new in 4.6.1
 
+- **Duplicate-login reconnect restored** — the Account Settings dialog and Auto Reconnect commands send `duplicate_login_minutes` again, so the *On duplicate login, reconnect after (minutes)* setting persists and applies.
 - **Daily free survivor hire** — full request/reply and banner notices (`0x2909`–`0x290C`, `0x33B7`), a fleet-wide **Auto Survivor Hire** switch, a 30-minute scheduler on connected accounts, and a survivor-hire section in the account statistics window.
 - **Console crash fixed** — the log-flood `Invalid Arrange rectangle` crash is gone (non-virtualized console list, smaller flush batches, deferred scroll, dispatcher exception handler, capped crash log).
 - **Alliance Auto Help** — each account owns and persists its own help mode (`alliance_help_mode`), restored at every connect; daily assist contribution is decoded and logged cumulatively.
 - **Structured JSONL session log** — opt-in `--json-log[=categories]` / `--log-frames` (GUI) and `FESTICAL_JSON_LOG` (CLI) with messages and frames in separate files sharing a `seq`, replacing the old farm-only dumps.
 - **CLI `capture-dump`** — decode a capture's frames with filters and compact/brief/summary output.
-- Full list: [docs/release-notes-v4.6.0.md](docs/release-notes-v4.6.0.md).
+- Full list: [docs/release-notes-v4.6.1.md](docs/release-notes-v4.6.1.md) (fixes on top of [4.6.0](docs/release-notes-v4.6.0.md)).
 
 ## Features
 

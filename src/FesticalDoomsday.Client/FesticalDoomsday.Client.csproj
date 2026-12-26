@@ -24,9 +24,9 @@
     <ApplicationIcon>Assets\ICON.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Win32Manifest>app.manifest</Win32Manifest>
-    <Version>4.6.0</Version>
-    <FileVersion>4.6.0.0</FileVersion>
-    <AssemblyVersion>4.6.0.0</AssemblyVersion>
+    <Version>4.6.1</Version>
+    <FileVersion>4.6.1.0</FileVersion>
+    <AssemblyVersion>4.6.1.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup>

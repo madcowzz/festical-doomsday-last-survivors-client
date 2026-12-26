@@ -13,9 +13,9 @@
     <Authors>Festical Doomsday Last Survivors Client contributors</Authors>
     <Copyright>Copyright (c) Festical Doomsday Last Survivors Client contributors</Copyright>
     <RepositoryType>git</RepositoryType>
-    <Version>4.6.0</Version>
-    <FileVersion>4.6.0.0</FileVersion>
-    <AssemblyVersion>4.6.0.0</AssemblyVersion>
+    <Version>4.6.1</Version>
+    <FileVersion>4.6.1.0</FileVersion>
+    <AssemblyVersion>4.6.1.0</AssemblyVersion>
     <InvariantGlobalization>false</InvariantGlobalization>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>

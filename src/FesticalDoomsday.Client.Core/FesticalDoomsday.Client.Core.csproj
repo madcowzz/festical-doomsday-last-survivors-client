@@ -8,9 +8,9 @@
     <RootNamespace>FesticalDoomsday.Client</RootNamespace>
     <AssemblyName>FesticalDoomsday.Client.Core</AssemblyName>
     <Description>Shared backend, protocol and service library for the Festical Doomsday Last Survivors Client.</Description>
-    <Version>4.6.0</Version>
-    <FileVersion>4.6.0.0</FileVersion>
-    <AssemblyVersion>4.6.0.0</AssemblyVersion>
+    <Version>4.6.1</Version>
+    <FileVersion>4.6.1.0</FileVersion>
+    <AssemblyVersion>4.6.1.0</AssemblyVersion>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591;1573;1574</NoWarn>
     <PackageId>FesticalDoomsday.Client.Core</PackageId>
