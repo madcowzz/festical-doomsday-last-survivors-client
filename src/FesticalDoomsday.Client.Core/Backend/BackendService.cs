@@ -14383,7 +14383,7 @@ public sealed class BackendService : IDisposable
                 foreach (var detail in result.Details)
                     Log($"Alliance assist record: {detail.Describe()}", "debug");
                 Log($"Alliance assistance list: {result.DetailsCount} request record(s), " +
-                    $"{pendingCount} eligible request record(s).");
+                    $"{pendingCount} eligible request record(s).", "debug");
                 if (pendingCount <= 0)
                 {
                     // Nothing to help: the list is re-read on every update
