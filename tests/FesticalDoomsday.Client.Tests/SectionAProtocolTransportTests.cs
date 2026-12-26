@@ -261,7 +261,7 @@ public class SectionAProtocolTransportTests
     }
 
     [Fact]
-    public void GameClient_SendFailureClosesConnectionSoItCannotBeReused()
+    public async Task GameClient_SendFailureClosesConnectionSoItCannotBeReused()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -312,7 +312,7 @@ public class SectionAProtocolTransportTests
         {
             client?.Dispose();
             listener.Stop();
-            server.Wait(TimeSpan.FromSeconds(5));
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
