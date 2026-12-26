@@ -14,7 +14,7 @@ One window for all your accounts: connect them together, run alliance actions, a
 - **Alliance Auto Help** — each account owns and persists its own help mode (`alliance_help_mode`), restored at every connect; daily assist contribution is decoded and logged cumulatively.
 - **Structured JSONL session log** — opt-in `--json-log[=categories]` / `--log-frames` (GUI) and `FESTICAL_JSON_LOG` (CLI) with messages and frames in separate files sharing a `seq`, replacing the old farm-only dumps.
 - **CLI `capture-dump`** — decode a capture's frames with filters and compact/brief/summary output.
-- Full list: [docs/release-notes-v4.6.1.md](docs/release-notes-v4.6.1.md) (fixes on top of [4.6.0](docs/release-notes-v4.6.0.md)).
+- Full list: [docs/release-notes-v4.6.1.md](docs/release-notes-v4.6.1.md).
 
 ## Features
 
