@@ -1,5 +1,9 @@
 # Release Notes — Version 4.6.0
 
+Thanks to **iramilevitch** for [PR #4](https://github.com/madcowzz/festical-doomsday-last-survivors-client/pull/4),
+which brought the daily free survivor hire, the console crash fix and the
+`capture-dump` diagnostic command.
+
 ## Daily free survivor hire
 
 - **Full daily free survivor hire flow**: request `0x2909`, reply `0x290A`,

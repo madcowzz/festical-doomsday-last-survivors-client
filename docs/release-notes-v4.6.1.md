@@ -1,5 +1,8 @@
 # Release Notes — Version 4.6.1
 
+Thanks to **iramilevitch** for [PR #4](https://github.com/madcowzz/festical-doomsday-last-survivors-client/pull/4)
+(daily free survivor hire, console crash fix, `capture-dump`).
+
 ## Auto Reconnect
 
 - **Duplicate-login reconnect minutes restored**: the Account Settings dialog

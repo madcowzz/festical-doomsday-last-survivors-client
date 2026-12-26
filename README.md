@@ -130,6 +130,10 @@ Thanks to Alirezatz and everyone who contributed to it for building the base
 client and sharing it with the community. This repository continues from that
 codebase (last original release: 4.4.0) and adds its own fixes and features.
 
+Thanks to **iramilevitch** for [PR #4](https://github.com/madcowzz/festical-doomsday-last-survivors-client/pull/4):
+the daily free survivor hire flow, the console log-flood crash fix, the
+`capture-dump` diagnostic command and its test coverage.
+
 ## Community & support
 
 Questions, setup help and release news in our Telegram group: **https://t.me/DoomsdayFTGroup** (also in the client's footer → *Community*).
